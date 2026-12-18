@@ -1,0 +1,163 @@
+'use client';
+import SearchableSelect from '@/components/SearchableSelect';
+
+import { useEffect, useState, useCallback } from 'react';
+import AppShell from '@/components/AppShell';
+import { apiGet, apiPost, apiDelete } from '@/lib/api';
+import { useAuth, hasPerm } from '@/lib/auth';
+import { useToast, errMsg } from '@/components/Toast';
+import { confirmAction } from '@/lib/sweet-alert';
+import { IcTrash } from '@/components/Icons';
+
+export default function ApprovalFlowPage() {
+  const { user } = useAuth();
+  const toast = useToast();
+  const [projects, setProjects] = useState([]);
+  const [projectId, setProjectId] = useState('');
+  const [subs, setSubs] = useState([]);
+  const [subprojectId, setSubprojectId] = useState(''); // '' = project-level
+  const [users, setUsers] = useState([]);
+  const [flow, setFlow] = useState(null);
+  const [inherited, setInherited] = useState(false);
+  const [levels, setLevels] = useState([{ user_id: '', designation: '', time_limit: 1, time_unit: 'days' }]);
+  const [busy, setBusy] = useState(false);
+  const canManage = hasPerm(user, 'approval_flows', 'manage');
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const [p, u] = await Promise.all([apiGet('/projects'), apiGet('/users')]);
+        setProjects(p); setUsers(u.filter((x) => ['employee', 'admin'].includes(x.user_type)));
+        if (p[0]) setProjectId(String(p[0].id));
+      } catch (e) { toast(errMsg(e), 'err'); }
+    })();
+  }, [toast]);
+
+  useEffect(() => {
+    if (!projectId) return;
+    apiGet(`/subprojects?project_id=${projectId}`).then(setSubs).catch(() => {});
+  }, [projectId]);
+
+  const loadFlow = useCallback(async () => {
+    if (!projectId) return;
+    try {
+      const qs = new URLSearchParams({ project_id: projectId });
+      if (subprojectId) qs.set('subproject_id', subprojectId);
+      const d = await apiGet(`/approval-flows?${qs}`);
+      setFlow(d.flow);
+      setInherited(d.inherited_from_project);
+      setLevels(d.flow?.levels?.map((l) => ({ user_id: l.user_id, designation: l.designation || '', time_limit: l.time_limit, time_unit: l.time_unit })) || [{ user_id: '', designation: '', time_limit: 1, time_unit: 'days' }]);
+    } catch (e) { toast(errMsg(e), 'err'); }
+  }, [projectId, subprojectId, toast]);
+
+  useEffect(() => { loadFlow(); }, [loadFlow]);
+
+  const save = async () => {
+    const clean = levels.filter((l) => l.user_id);
+    if (clean.length === 0) { toast('Add at least one approver', 'err'); return; }
+    setBusy(true);
+    try {
+      await apiPost('/approval-flows', {
+        project_id: Number(projectId),
+        subproject_id: subprojectId ? Number(subprojectId) : null,
+        levels: clean.map((l) => ({ ...l, user_id: Number(l.user_id), time_limit: Number(l.time_limit) })),
+      });
+      toast('Approval sequence saved');
+      await loadFlow();
+    } catch (e) { toast(errMsg(e), 'err'); } finally { setBusy(false); }
+  };
+
+  const remove = async () => {
+    if (!flow || !(await confirmAction('Remove this approval sequence?', { confirmText: 'Remove', danger: true }))) return;
+    try { await apiDelete(`/approval-flows/${flow.id}`); toast('Removed'); await loadFlow(); } catch (e) { toast(errMsg(e), 'err'); }
+  };
+
+  const updateLevel = (i, patch) => setLevels(levels.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
+  const addLevel = () => setLevels([...levels, { user_id: '', designation: '', time_limit: 1, time_unit: 'days' }]);
+  const removeLevel = (i) => setLevels(levels.filter((_, idx) => idx !== i));
+
+  const scopeLabel = subprojectId ? `Tower: ${subs.find((s) => String(s.id) === subprojectId)?.name}` : 'Project-level (default for all towers)';
+
+  return (
+    <AppShell title="Approval Sequence" crumbs={<><b>Home</b> • Approval Sequence</>}>
+      <div className="page-head">
+        <h1>Bill Approval Sequence</h1>
+        <span className="sub">Define who approves abstracts, in order, and how long each level may take</span>
+      </div>
+
+      <div className="card card-pad mb14">
+        <div className="form-grid">
+          <div className="field">
+            <label>Project</label>
+            <SearchableSelect className="input" value={projectId} onChange={(e) => { setProjectId(e.target.value); setSubprojectId(''); }}>
+              {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </SearchableSelect>
+          </div>
+          <div className="field">
+            <label>Applies to</label>
+            <SearchableSelect className="input" value={subprojectId} onChange={(e) => setSubprojectId(e.target.value)}>
+              <option value="">Project-level (all towers without a specific flow)</option>
+              {subs.map((s) => <option key={s.id} value={s.id}>Tower: {s.name}</option>)}
+            </SearchableSelect>
+          </div>
+        </div>
+        <div className="hint mt8">
+          Create a <b>project-level</b> sequence once; then provision a <b>tower-level</b> sequence for any tower that needs a different chain (it overrides the project one).
+        </div>
+      </div>
+
+      <div className="card card-pad">
+        <div className="flex-between mb14">
+          <div>
+            <h3 className="card-title">{scopeLabel}</h3>
+            <div className="card-sub" style={{ margin: 0 }}>
+              {flow ? `${flow.levels.length} level(s) configured` : 'No sequence configured yet'}
+              {inherited && <span className="pill amber" style={{ marginLeft: 8 }}>inherited from project-level</span>}
+            </div>
+          </div>
+          {flow && canManage && <button type="button" className="btn sm danger icon-action" aria-label="Remove approval sequence" title="Remove approval sequence" onClick={remove}><IcTrash /></button>}
+        </div>
+
+        {levels.map((l, i) => (
+          <div key={i} className="card card-pad mb14" style={{ boxShadow: 'none', display: 'grid', gridTemplateColumns: '70px 1.4fr 1fr 120px 110px auto', gap: 10, alignItems: 'end' }}>
+            <div>
+              <label className="hint" style={{ fontWeight: 700 }}>Level</label>
+              <div className="pill blue" style={{ marginTop: 6, fontSize: 13 }}>Level {i + 1}</div>
+            </div>
+            <div className="field">
+              <label>Approver *</label>
+              <SearchableSelect className="input" value={l.user_id} disabled={!canManage} onChange={(e) => updateLevel(i, { user_id: e.target.value })}>
+                <option value="">Select approver…</option>
+                {users.map((u) => <option key={u.id} value={u.id}>{u.name} {u.role ? `— ${u.role.name}` : ''}</option>)}
+              </SearchableSelect>
+            </div>
+            <div className="field">
+              <label>Designation</label>
+              <input className="input" disabled={!canManage} value={l.designation} onChange={(e) => updateLevel(i, { designation: e.target.value })} placeholder="e.g. Project Engineer" />
+            </div>
+            <div className="field">
+              <label>Time allowed</label>
+              <input className="input" type="number" min="1" disabled={!canManage} value={l.time_limit} onChange={(e) => updateLevel(i, { time_limit: e.target.value })} />
+            </div>
+            <div className="field">
+              <label>Unit</label>
+              <SearchableSelect className="input" disabled={!canManage} value={l.time_unit} onChange={(e) => updateLevel(i, { time_unit: e.target.value })}>
+                <option value="hours">Hours</option>
+                <option value="days">Days</option>
+              </SearchableSelect>
+            </div>
+            <div>{canManage && levels.length > 1 && <button type="button" className="btn xs danger icon-action" aria-label={`Remove approval level ${i + 1}`} title={`Remove approval level ${i + 1}`} onClick={() => removeLevel(i)}><IcTrash /></button>}</div>
+          </div>
+        ))}
+
+        {canManage && (
+          <div className="flex">
+            <button className="btn" onClick={addLevel}>+ Add level</button>
+            <div style={{ flex: 1 }} />
+            <button className="btn primary" disabled={busy} onClick={save}>{busy ? <span className="spinner" /> : 'Save sequence'}</button>
+          </div>
+        )}
+      </div>
+    </AppShell>
+  );
+}

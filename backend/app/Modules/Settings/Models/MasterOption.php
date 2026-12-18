@@ -1,0 +1,28 @@
+<?php
+
+namespace App\Modules\Settings\Models;
+
+use Illuminate\Database\Eloquent\Model;
+
+class MasterOption extends Model
+{
+    /**
+     * Dropdown masters used across the app:
+     *  - location / unit / gst_rate / retention_rate  (original)
+     *  - billing_cycle / payment_cycle                (work order / PO terms)
+     *  - category / category_type                     (contractor|consultant, material|labour|material_labour)
+     *  - debit_head                                   (debit note heads)
+     *  - bill_status                                  (Approved / Unapproved / Partially Paid / Paid)
+     */
+    public const TYPES = [
+        'location', 'unit', 'gst_rate', 'retention_rate',
+        'billing_cycle', 'payment_cycle', 'category', 'category_type',
+        'debit_head', 'bill_status',
+    ];
+
+    public const PERCENT_TYPES = ['gst_rate', 'retention_rate'];
+
+    protected $fillable = ['type', 'label', 'value', 'meta', 'is_active', 'sort_order'];
+
+    protected $casts = ['is_active' => 'boolean', 'value' => 'float'];
+}

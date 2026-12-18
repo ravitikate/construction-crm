@@ -1,0 +1,148 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Http\Controllers\Controller;
+use App\Models\Project;
+use App\Models\Subproject;
+use App\Support\ModuleHooks;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+class ProjectController extends Controller
+{
+    public function index(Request $request)
+    {
+        $q = Project::with('client:id,name')->withCount(['subprojects', 'subprojects as active_subprojects_count' => fn ($w) => $w->where('is_active', true)])->orderBy('name')->orderBy('id');
+        if ($request->filled('search')) {
+            $s = $request->search;
+            $q->where(fn ($w) => $w->where('name', 'like', "%{$s}%")->orWhere('short_code', 'like', "%{$s}%")->orWhere('location', 'like', "%{$s}%"));
+        }
+        if ($request->filled('active')) {
+            $q->where('is_active', (bool) $request->active);
+        }
+        if ($this->shouldPaginate($request)) {
+            return response()->json($this->paginateQuery($request, $q));
+        }
+
+        return response()->json($q->get());
+    }
+
+    public function store(Request $request)
+    {
+        $data = $request->validate([
+            'name' => 'required|string|max:255',
+            'short_code' => 'required|string|max:50|unique:projects,short_code',
+            'location' => 'nullable|string|max:255',
+            'location_id' => \App\Support\ModuleRegistry::enabled('settings') ? 'nullable|exists:master_options,id' : 'nullable|integer',
+            'client_id' => 'nullable|exists:clients,id',
+            'description' => 'nullable|string',
+        ]);
+        $project = Project::create($data);
+        \App\Services\ActivityLogger::log('project.created', "Project {$project->name} ({$project->short_code}) created", $project);
+        return response()->json($project, 201);
+    }
+
+    public function show(Project $project)
+    {
+        $project->load(['client', 'subprojects.members:id,name,email']);
+
+        // Optional modules may attach extra relations to the payload (e.g. billing adds approvalFlows).
+        \App\Support\ModuleHooks::run('projects.show', $project);
+
+        return response()->json($project);
+    }
+
+    /**
+     * GET /projects/{project}/details
+     * Project details page: towers, members, budgets (heads), work orders,
+     * purchase orders, bills (combined per WO/PO), vendors and charts.
+     * Billing/PO figures are attached by their modules through the
+     * `projects.details` hook so core never imports module classes.
+     */
+    public function details(Request $request, Project $project)
+    {
+        abort_if($request->user()->user_type === 'vendor', 403, 'Project details are not available to vendor accounts.');
+        abort_unless($request->user()->hasPermission('projects', 'view'), 403, "You don't have permission to view project details.");
+
+        $project->load([
+            'client:id,name,gstin',
+            'subprojects' => fn ($q) => $q->orderBy('name'),
+            'subprojects.members:id,name,email,user_type',
+        ]);
+
+        $payload = [
+            'project' => $project,
+            'budget_heads' => [],
+            'work_orders' => [],
+            'purchase_orders' => [],
+            'bills' => [],
+            'vendors' => [],
+            'charts' => [],
+            'totals' => [
+                'budget' => 0, 'committed_wo' => 0, 'committed_po' => 0,
+                'actual_billed' => 0, 'paid' => 0, 'net_payable' => 0,
+            ],
+        ];
+
+        $payload = ModuleHooks::run('projects.details', $payload, $payload);
+
+        \App\Services\ActivityLogger::log('project.viewed', "Project details viewed: {$project->name}", $project);
+
+        return response()->json($payload);
+    }
+
+    public function update(Request $request, Project $project)
+    {
+        $data = $request->validate([
+            'name' => 'required|string|max:255',
+            'short_code' => 'required|string|max:50|unique:projects,short_code,'.$project->id,
+            'location' => 'nullable|string|max:255',
+            'location_id' => \App\Support\ModuleRegistry::enabled('settings') ? 'nullable|exists:master_options,id' : 'nullable|integer',
+            'client_id' => 'nullable|exists:clients,id',
+            'description' => 'nullable|string',
+            'status' => 'nullable|in:active,on_hold,closed',
+            'is_active' => 'nullable|boolean',
+        ]);
+        $project->update($data);
+        \App\Services\ActivityLogger::log('project.updated', "Project {$project->name} updated", $project);
+        return response()->json($project);
+    }
+
+    /** Deactivate / reactivate a project (soft disable). */
+    public function setActive(Request $request, Project $project)
+    {
+        $data = $request->validate(['is_active' => 'required|boolean']);
+        $project->update(['is_active' => $data['is_active']]);
+        \App\Services\ActivityLogger::log(
+            'project.' . ($data['is_active'] ? 'activated' : 'deactivated'),
+            "Project {$project->name} " . ($data['is_active'] ? 'activated' : 'deactivated'),
+            $project
+        );
+        return response()->json($project);
+    }
+
+    /**
+     * Projects in use cannot be deleted — deactivate them instead.
+     * Usage = towers (subprojects), budgets, work orders (checked via hooks so
+     * core stays module-agnostic; when billing is off there are no WOs/POs).
+     */
+    public function destroy(Project $project)
+    {
+        $usage = ['subprojects' => $project->subprojects()->count()];
+        $usage = ModuleHooks::run('projects.usage', ['project' => $project, 'usage' => $usage])['usage'] ?? $usage;
+        $total = array_sum($usage);
+
+        if ($total > 0) {
+            $parts = collect($usage)->filter()->map(fn ($n, $k) => "{$n} {$k}")->implode(', ');
+            return response()->json([
+                'message' => "This project is in use ({$parts}) and cannot be deleted. Deactivate it instead.",
+                'usage' => $usage,
+            ], 422);
+        }
+
+        $project->delete();
+        \App\Services\ActivityLogger::log('project.deleted', "Project {$project->name} deleted", $project);
+        return response()->json(['message' => 'Project deleted']);
+    }
+}

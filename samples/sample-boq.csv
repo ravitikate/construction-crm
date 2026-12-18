@@ -1,0 +1,9 @@
+WBS,Description,Unit,Quantity,Rates,Retention %,GST %
+PL0001-Bldg-1.1,Excavation in Soil and in all.,Cum,1.00,100.00,-,18.00
+PL0001-Bldg-1.2,Shifting of stacked material from inside to the designated external location including transportation and proper dumping.,Cum,1.00,250.00,5.00,18.00
+PL0001-Bldg-1.3,Excavation in Soil and in all types of strata which can be removed by bucket.,Cum,952.03,350.00,5.00,-
+PL0001-Bldg-1.4,Excavation in Hard Rock in all types of strata which can be removed by Needle and Control Blasting. Upto 5m Depth,Cum,634.69,600.00,-,18.00
+PL0001-Bldg-1.5,Depth - 5m to 8m,Cum,952.03,800.00,-,18.00
+PL0001-Bldg-2.1,M10 (1:3:6) grade for footings,Cum,15.00,4500.00,3.00,18.00
+PL0001-Bldg-3.1,Supply of Reinforcement Steel (Fe-500),MT,10.50,58000.00,5.00,18.00
+PL0001-Bldg-5.1,Internal Plaster 12mm thick,Sqm,450.00,180.00,2.50,18.00
