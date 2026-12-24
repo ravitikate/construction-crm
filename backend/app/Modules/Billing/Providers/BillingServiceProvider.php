@@ -84,7 +84,7 @@ class BillingServiceProvider extends ServiceProvider
         // Budget-WBS pool for the PO module's WBS validation (PO reads through this hook)
         ModuleHooks::register('billing.budget_wbs_codes', function ($p) {
             $codes = \App\Modules\Billing\Models\BudgetItem::query()
-                ->whereHas('budget', fn ($q) => $q->where('project_id', $p['project_id'])->where('subproject_id', $p['subproject_id']))
+                ->whereHas('budget', fn ($q) => $q->where('project_id', $p['project_id'])->where('subproject_id', $p['subproject_id'])->where('status', 'validated'))
                 ->whereNotNull('wbs_code')->pluck('wbs_code')->all();
             return ['project_id' => $p['project_id'], 'subproject_id' => $p['subproject_id'], 'codes' => $codes];
         });
@@ -93,7 +93,7 @@ class BillingServiceProvider extends ServiceProvider
         ModuleHooks::register('settings.wbs_usage', function ($p) {
             $inTower = fn ($q) => $q->where('project_id', $p['project_id'])->where('subproject_id', $p['subproject_id']);
             $p['usage']['Budget'] = \App\Modules\Billing\Models\BudgetItem::whereHas('budget', $inTower)
-                ->whereNotNull('wbs_code')->get(['wbs_code', 'budget_head', 'description'])->toArray();
+                ->whereNotNull('wbs_code')->get(['wbs_code', 'budget_head'])->toArray();
             $p['usage']['Work order'] = \App\Modules\Billing\Models\WorkOrderItem::whereHas('workOrder', $inTower)
                 ->whereNotNull('wbs_code')->get(['wbs_code', 'description'])->toArray();
             return $p;

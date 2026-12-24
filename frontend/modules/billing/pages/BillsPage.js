@@ -80,7 +80,7 @@ function TaxBillWorkStatus({ bill }) {
   );
 }
 
-export default function BillsPage() {
+export default function BillsPage({ embedded = false, defaultProjectId = '', defaultSubprojectId = '', defaultView = 'abstract', readOnly = false } = {}) {
   const { user } = useAuth();
   const router = useRouter();
   const toast = useToast();
@@ -89,7 +89,7 @@ export default function BillsPage() {
   const [abstractMeta, setAbstractMeta] = useState(null);
   const [taxMeta, setTaxMeta] = useState(null);
   const [page, setPage] = useState(1);
-  const [view, setView] = useState('abstract');
+  const [view, setView] = useState(defaultView);
   const [status, setStatus] = useState('');
   const [search, setSearch] = useState('');
   const [readChats, setReadChats] = useState({});
@@ -104,6 +104,8 @@ export default function BillsPage() {
   const load = useCallback(async () => {
     try {
       const qs = new URLSearchParams({ page: String(page) });
+      if (defaultProjectId) qs.set('project_id', String(defaultProjectId));
+      if (defaultSubprojectId) qs.set('subproject_id', String(defaultSubprojectId));
       if (status) qs.set('status', status);
       if (search) qs.set('search', search);
       const [a, t] = await Promise.all([apiGet(`/bills?${qs}`), apiGet(`/tax-bills?${qs}`)]);
@@ -112,7 +114,7 @@ export default function BillsPage() {
       setAbstractMeta(a);
       setTaxMeta(t);
     } catch (e) { toast(errMsg(e), 'err'); }
-  }, [page, search, status, toast]);
+  }, [page, search, status, defaultProjectId, defaultSubprojectId, toast]);
 
   useEffect(() => { load(); }, [load]);
   const filtered = bills;
@@ -168,19 +170,19 @@ export default function BillsPage() {
     }
   };
 
-  return (
-    <AppShell title="Bills & Abstract" crumbs={<><b>Home</b> • Bills</>}>
+  const content = (
+    <>
       <div className="page-head">
         <div>
-          <h1>Abstract / RA Bills</h1>
-          <span className="sub">{isVendor ? 'Track every bill you have raised — live status, approvals, observations & payments' : 'Use row actions to add debit details or approve/reject bills awaiting your review. Open a bill for full details.'}</span>
+          {embedded ? <h3 className="card-title" style={{ margin: 0 }}>Abstract / RA Bills</h3> : <h1>Abstract / RA Bills</h1>}
+          <span className="sub">{readOnly ? 'Combined abstracts and bills across all towers (read-only). Select a tower to act or create.' : (isVendor ? 'Track every bill you have raised — live status, approvals, observations & payments' : 'Use row actions to add debit details or approve/reject bills awaiting your review. Open a bill for full details.')}</span>
         </div>
         <div className="actions">
           <input className="input" style={{ width: 220 }} placeholder="Search abstract no. / vendor…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
           <SearchableSelect className="input" style={{ width: 150 }} value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
             <option value="">All status</option><option value="draft">Draft</option><option value="in_approval">In Approval</option><option value="approved">Approved</option><option value="rejected">Rejected</option>
           </SearchableSelect>
-          {isVendor && view === 'abstract' && <button className="btn primary" onClick={() => router.push('/work-orders')}><IcPlus /> Create Abstract</button>}
+          {!readOnly && isVendor && view === 'abstract' && <button className="btn primary" onClick={() => router.push('/work-orders')}><IcPlus /> Create Abstract</button>}
         </div>
       </div>
 
@@ -194,9 +196,9 @@ export default function BillsPage() {
           <td>{b.invoice_number}</td><td>{b.project||'—'} / {b.subproject||'—'}</td><td>{b.vendor||'—'}</td><td>{fmtDate(b.invoice_date)}</td>
           <td className="num">{inr(b.total_amount)}</td><td><TaxBillWorkStatus bill={b} /></td>
           <td><div className="flex" style={{ gap: 5, flexWrap: 'wrap' }}>
-            {b.can_approve && <button className="btn xs green" aria-label="Approve Bill" disabled={actingBillId !== null} onClick={() => actOnTaxBill(b, 'approve')}><IcCheckCircle /> Approve Bill</button>}
-            {b.can_observe && <Link className="btn xs warning" href={`/tax-bills/${b.id}?tab=chat`}><IcChat size={15} /> Observation</Link>}
-            {b.can_reject && <button className="btn xs danger-solid" aria-label="Reject Bill" disabled={actingBillId !== null} onClick={() => { setRejectingTaxBill(b); setTaxRejectReason(''); }}><IcXCircle /> Reject Bill</button>}
+            {!readOnly && b.can_approve && <button className="btn xs green" aria-label="Approve Bill" disabled={actingBillId !== null} onClick={() => actOnTaxBill(b, 'approve')}><IcCheckCircle /> Approve Bill</button>}
+            {!readOnly && b.can_observe && <Link className="btn xs warning" href={`/tax-bills/${b.id}?tab=chat`}><IcChat size={15} /> Observation</Link>}
+            {!readOnly && b.can_reject && <button className="btn xs danger-solid" aria-label="Reject Bill" disabled={actingBillId !== null} onClick={() => { setRejectingTaxBill(b); setTaxRejectReason(''); }}><IcXCircle /> Reject Bill</button>}
             <Link className="btn xs icon-action primary" href={`/tax-bills/${b.id}`} title="Open bill details" aria-label="Open bill details"><IcEye /></Link>
           </div></td>
         </tr>)}
@@ -279,8 +281,8 @@ export default function BillsPage() {
                     <td>
                       <div className="flex" style={{ gap: 5, flexWrap: 'wrap' }}>
                         <button className="btn xs icon-action" title={isVendor && b.status === 'draft' ? 'Review and submit bill' : 'Open bill details'} aria-label={isVendor && b.status === 'draft' ? 'Review and submit bill' : 'Open bill details'} onClick={() => router.push(`/bills/${b.id}`)}><IcEye /></button>
-                        {canApprove && <button className="btn xs green" aria-label="Approve Abstract" title="Approve abstract" disabled={actingBillId !== null} onClick={() => actOnBill(b, 'approve')}><IcCheckCircle /> Approve Abstract</button>}
-                        {canReject && <button className="btn xs danger-solid" aria-label="Reject Abstract" title="Reject abstract" disabled={actingBillId !== null} onClick={() => { setRejectingBill(b); setRejectReason(''); }}><IcXCircle /> Reject Abstract</button>}
+                        {!readOnly && canApprove && <button className="btn xs green" aria-label="Approve Abstract" title="Approve abstract" disabled={actingBillId !== null} onClick={() => actOnBill(b, 'approve')}><IcCheckCircle /> Approve Abstract</button>}
+                        {!readOnly && canReject && <button className="btn xs danger-solid" aria-label="Reject Abstract" title="Reject abstract" disabled={actingBillId !== null} onClick={() => { setRejectingBill(b); setRejectReason(''); }}><IcXCircle /> Reject Abstract</button>}
                         <button className="btn xs icon-action" aria-label="Download top sheet PDF" title="Print / download top sheet PDF" onClick={() => window.open(`/bills/${b.id}?print=1`, '_blank')}><IcDownload /></button>
                       </div>
                     </td>
@@ -314,6 +316,8 @@ export default function BillsPage() {
         </Modal>
       )}
       </>}
-    </AppShell>
+    </>
   );
+
+  return embedded ? content : <AppShell title="Bills & Abstract" crumbs={<><b>Home</b> • Bills</>}>{content}</AppShell>;
 }

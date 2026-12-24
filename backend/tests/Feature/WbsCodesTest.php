@@ -163,6 +163,18 @@ class WbsCodesTest extends TestCase
         $this->actingAs(User::where('username', 'priya')->firstOrFail(), 'sanctum');
         $this->getJson($url)->assertOk();
         $this->addTop('PL0001-Bldg-1', $head)->assertForbidden();
+        $main = $this->postJson('/api/settings/wbs/main', [
+            'subproject_id' => $this->emptyTower->id,
+            'code' => 'PL0001-Bldg-1',
+            'budget_head_id' => $head,
+        ])->assertCreated();
+        $this->postJson('/api/settings/wbs/main', [
+            'subproject_id' => $this->emptyTower->id,
+            'code' => 'PL0001-Bldg-1.1',
+            'budget_head_id' => $head,
+            'description' => 'Child code',
+        ])->assertUnprocessable()->assertJsonValidationErrors('code');
+        $this->deleteJson("/api/settings/wbs/{$main->json('id')}")->assertForbidden();
         $this->postJson('/api/settings/wbs/add-used', ['subproject_id' => $this->usedTower->id])->assertForbidden();
 
         $this->actingAs(User::where('username', 'vendor')->firstOrFail(), 'sanctum');

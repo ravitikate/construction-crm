@@ -51,7 +51,9 @@ Route::middleware(['api', 'auth:sanctum', 'module:settings'])->prefix('api')->gr
     // WBS codes per tower; the budget, work order and PO forms read them as suggestions
     Route::get('/settings/wbs', [WbsController::class, 'index'])->middleware('permission:permissions.manage|masters.manage|budgets.create|budgets.edit|work_orders.create|work_orders.edit|purchase_orders.create|purchase_orders.edit');
     Route::post('/settings/wbs', [WbsController::class, 'store'])->middleware('permission:permissions.manage|masters.manage');
+    Route::post('/settings/wbs/main', [WbsController::class, 'storeMain'])->middleware('permission:permissions.manage|masters.manage|budgets.create|budgets.edit');
     Route::post('/settings/wbs/add-used', [WbsController::class, 'addUsed'])->middleware('permission:permissions.manage|masters.manage');
+    Route::put('/settings/wbs/budget-heads', [WbsController::class, 'syncBudgetHeads'])->middleware('permission:permissions.manage|masters.manage');
     Route::put('/settings/wbs/{wbsCode}', [WbsController::class, 'update'])->middleware('permission:permissions.manage|masters.manage');
     Route::delete('/settings/wbs/{wbsCode}', [WbsController::class, 'destroy'])->middleware('permission:permissions.manage|masters.manage');
 

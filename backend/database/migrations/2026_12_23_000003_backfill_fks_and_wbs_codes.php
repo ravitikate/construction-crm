@@ -82,11 +82,18 @@ return new class extends Migration
         //    and backfill budget_items.wbs_code_id.
         $wbsMap = DB::table('wbs_codes')->pluck('id', 'code')->all();
 
+        $budgetItemColumns = ['budget_items.id', 'budget_items.wbs_code', 'budget_items.budget_head_id', 'budgets.subproject_id'];
+        foreach (['description', 'tds_percent'] as $optionalColumn) {
+            if (Schema::hasColumn('budget_items', $optionalColumn)) {
+                $budgetItemColumns[] = "budget_items.{$optionalColumn}";
+            }
+        }
+
         $biRows = DB::table('budget_items')
             ->join('budgets', 'budgets.id', '=', 'budget_items.budget_id')
             ->whereNotNull('budget_items.wbs_code')
             ->where('budget_items.wbs_code', '!=', '')
-            ->select('budget_items.id', 'budget_items.wbs_code', 'budget_items.budget_head_id', 'budget_items.description', 'budget_items.tds_percent', 'budgets.subproject_id')
+            ->select($budgetItemColumns)
             ->get();
 
         foreach ($biRows as $row) {
@@ -98,8 +105,8 @@ return new class extends Migration
                     'subproject_id' => $row->subproject_id,
                     'code' => $code,
                     'budget_head_id' => $row->budget_head_id,
-                    'description' => $row->description,
-                    'tds_percent' => $row->tds_percent,
+                    'description' => $row->description ?? null,
+                    'tds_percent' => $row->tds_percent ?? null,
                     'created_at' => $now,
                     'updated_at' => $now,
                 ]);

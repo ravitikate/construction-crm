@@ -32,7 +32,7 @@ return new class extends Migration
             $table->foreignId('project_id')->constrained()->cascadeOnDelete();
             $table->foreignId('subproject_id')->constrained()->cascadeOnDelete();
             $table->string('title');
-            $table->string('status')->default('draft'); // draft | validated
+            $table->string('status')->default('draft'); // draft | validated | superseded
             $table->decimal('total_amount', 16, 2)->default(0);
             $table->text('notes')->nullable();
             $table->foreignId('created_by')->nullable();
@@ -45,10 +45,6 @@ return new class extends Migration
             $table->integer('sr_no')->default(1);
             $table->string('budget_head')->nullable();
             $table->string('wbs_code')->nullable();
-            $table->text('description')->nullable();
-            $table->string('unit')->nullable();
-            $table->decimal('quantity', 14, 3)->default(1);
-            $table->decimal('rate', 14, 2)->default(0);
             $table->decimal('amount', 16, 2)->default(0);
             $table->string('type')->nullable(); // Building | Development | Technical
             $table->timestamps();

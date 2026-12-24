@@ -18,9 +18,9 @@ import { confirmAction } from '@/lib/sweet-alert';
 import { IcAlert, IcCheckCircle, IcDownload, IcEdit, IcEye, IcPlus, IcTrash, IcUndo, IcUpload, IcX } from '@/components/Icons';
 
 // wbs_code null = not typed yet, so the line shows its head's code from Settings (see codeOf)
-const emptyItem = () => ({ budget_head: '', wbs_code: null, description: '', unit: '', quantity: 1, rate: 0, tds_percent: '', amount: 0, type: '' });
+const emptyItem = () => ({ budget_head: '', wbs_code: null, amount: 0, type: '' });
 
-export default function BudgetsPage() {
+export default function BudgetsPage({ embedded = false, defaultProjectId = '', defaultSubprojectId = '', readOnly = false } = {}) {
   const { user } = useAuth();
   const toast = useToast();
   const options = useOptions();
@@ -33,22 +33,29 @@ export default function BudgetsPage() {
   const [detail, setDetail] = useState(null);
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState('');
+  const [wbsRefreshKey, setWbsRefreshKey] = useState(0);
+  const [wbsDraft, setWbsDraft] = useState(null);
   const fileRef = useRef(null);
   const savingRef = useRef(false);
 
-  const headCodes = useWbsCodes(modal?.subproject_id).filter((c) => c.depth === 0);
+  const allWbsCodes = useWbsCodes(modal?.subproject_id, wbsRefreshKey);
+  const headCodes = allWbsCodes.filter((c) => c.depth === 0);
+
+  useEffect(() => { setWbsDraft(null); }, [modal?.subproject_id]);
 
   const can = (a) => hasPerm(user, 'budgets', a);
 
   const load = useCallback(async () => {
     try {
       const params = new URLSearchParams({ page: String(page) });
+      if (defaultProjectId) params.set('project_id', String(defaultProjectId));
+      if (defaultSubprojectId) params.set('subproject_id', String(defaultSubprojectId));
       if (search) params.set('search', search);
       const result = await apiGet(`/budgets?${params}`);
       setBudgets(result.data || []);
       setMeta(result);
     } catch (e) { toast(errMsg(e), 'err'); }
-  }, [page, search, toast]);
+  }, [page, search, defaultProjectId, defaultSubprojectId, toast]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -62,10 +69,10 @@ export default function BudgetsPage() {
   const openCreate = async () => {
     let projectOptions;
     try { projectOptions = await loadProjectOptions(); } catch (e) { toast(errMsg(e), 'err'); return; }
-    const p0 = projectOptions[0];
+    const p0 = (defaultProjectId && projectOptions.find((p) => String(p.id) === String(defaultProjectId))) || projectOptions[0];
     setModal({
-      mode: 'manual', project_id: p0?.id || '', subproject_id: '', title: '', notes: '',
-      file: null, fileNote: '', items: [emptyItem()],
+      mode: 'manual', project_id: p0?.id || '', subproject_id: defaultSubprojectId ? Number(defaultSubprojectId) : '', title: '', notes: '',
+      file: null, fileNote: '', fileError: '', items: [emptyItem()],
     });
   };
 
@@ -78,10 +85,9 @@ export default function BudgetsPage() {
     } catch (e) { toast(errMsg(e), 'err'); return; }
     setModal({
       id: b.id, mode: 'manual', project_id: b.project_id, subproject_id: b.subproject_id,
-      title: b.title, notes: b.notes || '', file: null, fileNote: '',
+      title: b.title, notes: b.notes || '', file: null, fileNote: '', fileError: '',
       items: (b.items || []).map((it) => ({
-        budget_head: it.budget_head || '', wbs_code: it.wbs_code || '', description: it.description || '',
-        unit: it.unit || '', quantity: Number(it.quantity) || 0, rate: Number(it.rate) || 0, tds_percent: it.tds_percent ?? '',
+        budget_head: it.budget_head || '', wbs_code: it.wbs_code || '',
         amount: Number(it.amount) || 0, type: it.type || '',
       })),
     });
@@ -98,16 +104,31 @@ export default function BudgetsPage() {
 
   const setItem = (i, patch) => {
     const items = modal.items.map((it, idx) => idx === i ? { ...it, ...patch } : it);
-    if ('quantity' in patch || 'rate' in patch) {
-      const it = items[i];
-      it.amount = Math.round((Number(it.quantity) || 0) * (Number(it.rate) || 0) * 100) / 100;
-    }
     setModal({ ...modal, items });
   };
+  const selectedProject = projects.find((p) => String(p.id) === String(modal?.project_id));
+  const selectedSub = subs.find((s) => String(s.id) === String(modal?.subproject_id));
+  const subHeadIds = (selectedSub?.budget_head_ids || []).map(Number).filter(Boolean);
+  const projHeadIds = (selectedProject?.budget_head_ids || []).map(Number).filter(Boolean);
+  const allowedHeadIds = subHeadIds.length > 0 ? subHeadIds : projHeadIds;
+  const allowedBudgetHeads = (modal?.project_id || modal?.subproject_id)
+    ? (allowedHeadIds.length > 0
+      ? (options.budget_head || []).filter((h) => allowedHeadIds.includes(Number(h.id)))
+      : [])
+    : (options.budget_head || []);
+
+  const wbsOptionsForHead = (budgetHead) => {
+    const key = String(budgetHead || '').trim().toLowerCase();
+    if (!key) return [];
+    return headCodes.filter((c) =>
+      String(c.head || '').trim().toLowerCase() === key
+    );
+  };
+
   /** A line's WBS code: as entered, else the one its head has in this tower (Settings → Heads & WBS). */
   const codeOf = (it) => {
-    if (it.wbs_code !== null) return it.wbs_code;
-    const own = headCodes.filter((c) => c.head === it.budget_head);
+    const own = wbsOptionsForHead(it.budget_head);
+    if (it.wbs_code && own.some((code) => code.code === it.wbs_code)) return it.wbs_code;
     return own.length === 1 ? own[0].code : '';
   };
   /** A code from Settings → Heads & WBS also fills in an empty head. */
@@ -116,35 +137,83 @@ export default function BudgetsPage() {
     if (known) {
       const patch = {};
       if (!modal.items[i].budget_head) patch.budget_head = known.head;
-      if (known.tds_percent !== null && known.tds_percent !== undefined && (modal.items[i].tds_percent === '' || modal.items[i].tds_percent == null)) patch.tds_percent = known.tds_percent;
       if (Object.keys(patch).length) setItem(i, patch);
     }
   };
   const addItem = () => setModal({ ...modal, items: [...modal.items, emptyItem()] });
   const removeItem = (i) => setModal({ ...modal, items: modal.items.filter((_, idx) => idx !== i) });
+  const createMainWbs = async (index) => {
+    const item = modal.items[index];
+    const code = String(wbsDraft?.code || '').trim();
+    const head = allowedBudgetHeads.find((option) => option.label === item?.budget_head);
+    if (!head || !code || !modal.subproject_id) {
+      toast('Select a budget head and enter a main WBS code.', 'err');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await apiPost('/settings/wbs/main', {
+        subproject_id: modal.subproject_id,
+        budget_head_id: head.id,
+        code,
+      });
+      setItem(index, { wbs_code: code });
+      setWbsDraft(null);
+      setWbsRefreshKey((key) => key + 1);
+      toast(`Main WBS ${code} created`);
+    } catch (e) {
+      toast(errMsg(e), 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   /** Excel → parse preview → fills the editable table (works for create AND edit). */
   const parseFile = async (file) => {
     if (!file) return;
+    if (!modal?.subproject_id) {
+      const message = 'Select a project and tower before uploading the budget.';
+      setModal((current) => current ? { ...current, file, fileError: message, fileNote: '' } : current);
+      toast(message, 'err');
+      return;
+    }
+    setModal((current) => current ? { ...current, fileError: '', fileNote: '' } : current);
     setBusy(true);
     try {
       const fd = new FormData();
       fd.append('file', file);
+      fd.append('subproject_id', String(modal.subproject_id));
       const d = await api('/budgets/parse', { method: 'POST', formData: fd });
       setModal((m) => ({
         ...m, file, items: d.items.map((it) => ({ ...emptyItem(), ...it, wbs_code: it.wbs_code || '' })),
-        fileNote: `Loaded ${d.count} rows from ${file.name} — review below, then save.`,
+        fileNote: `Loaded ${d.count} rows from ${file.name} — review below, then save.`, fileError: '',
       }));
       toast(`Parsed ${d.count} budget rows from Excel`);
-    } catch (e) { toast(errMsg(e), 'err'); } finally { setBusy(false); }
+    } catch (e) {
+      const details = Object.values(e?.errors || {}).flat().filter(Boolean);
+      const message = details.length ? details.join(' ') : errMsg(e);
+      setModal((m) => m ? { ...m, file, fileNote: '', fileError: message } : m);
+      toast(message, 'err');
+    } finally { setBusy(false); }
   };
 
   const save = async () => {
     if (savingRef.current) return;
+    const items = modal.items.filter((it) => it.budget_head || it.wbs_code).map((it) => ({ ...it, wbs_code: codeOf(it) }));
+    const seenHeads = new Set();
+    for (const it of items) {
+      const key = String(it.budget_head || '').trim().toLowerCase();
+      if (!key) continue;
+      if (seenHeads.has(key)) {
+        toast(`Budget head "${it.budget_head}" cannot be repeated in the same budget.`, 'err');
+        return;
+      }
+      seenHeads.add(key);
+    }
     savingRef.current = true;
     setBusy(true);
     try {
-      const items = modal.items.filter((it) => it.description || it.budget_head || it.wbs_code).map((it) => ({ ...it, wbs_code: codeOf(it) }));
       if (modal.id) {
         await apiPut(`/budgets/${modal.id}`, { title: modal.title, notes: modal.notes, items });
         toast('Budget updated');
@@ -159,7 +228,22 @@ export default function BudgetsPage() {
   };
 
   const setStatus = async (b, status) => {
-    try { await apiPatch(`/budgets/${b.id}/status`, { status }); toast(status === 'validated' ? 'Budget validated ✓' : 'Moved back to draft'); await load(); } catch (e) { toast(errMsg(e), 'err'); }
+    const previous = budgets.find((other) =>
+      Number(other.id) !== Number(b.id)
+      && Number(other.subproject_id) === Number(b.subproject_id)
+      && other.status === 'validated',
+    );
+    if (status === 'validated' && previous
+      && !(await confirmAction(`This will make "${b.title}" the active budget for this tower. "${previous.title}" will be retained as history. Continue?`, { confirmText: 'Activate budget' }))) {
+      return;
+    }
+    try {
+      await apiPatch(`/budgets/${b.id}/status`, { status });
+      toast(status === 'validated'
+        ? previous ? 'Budget activated; previous version retained in history.' : 'Budget validated ✓'
+        : 'Moved back to draft; previous version restored if available.');
+      await load();
+    } catch (e) { toast(errMsg(e), 'err'); }
   };
 
   const del = async (b) => {
@@ -172,19 +256,19 @@ export default function BudgetsPage() {
   };
 
   const filtered = budgets;
-  const lineAmount = (it) => Number(it.amount) || (Number(it.quantity) || 0) * (Number(it.rate) || 0);
+  const lineAmount = (it) => Number(it.amount) || 0;
   const manualTotal = modal?.items?.reduce((s, it) => s + lineAmount(it), 0) || 0;
-  const filledRows = modal?.items?.filter((it) => it.description || it.budget_head || it.wbs_code).length || 0;
+  const filledRows = modal?.items?.filter((it) => it.budget_head || it.wbs_code).length || 0;
 
-  return (
-    <AppShell title="Budget" crumbs={<><b>Home</b> • Budget</>}>
+  const content = (
+    <>
       <div className="page-head">
-        <h1>Budgets</h1>
-        <span className="sub">Create budgets manually or from Excel — edit them the same way, then validate</span>
+        <div>{embedded ? <h3 className="card-title" style={{ margin: 0 }}>Budgets</h3> : <h1>Budgets</h1>}
+        <span className="sub">{readOnly ? 'Combined budgets across all towers (read-only). Select a tower to create or edit.' : 'Create a new revision after validating the current budget. Validation activates the new version and retains the previous one in history.'}</span></div>
         <div className="actions">
           <input className="input" style={{ width: 200 }} placeholder="Search budgets…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
-          <Link className="btn" href="/settings/wbs">Heads & WBS</Link>
-          {can('create') && <button className="btn primary" onClick={openCreate}>+ New Budget</button>}
+          {!embedded && <Link className="btn" href="/settings/wbs">Heads & WBS</Link>}
+          {!readOnly && can('create') && <button className="btn primary" onClick={openCreate}>+ New Budget</button>}
         </div>
       </div>
 
@@ -203,16 +287,18 @@ export default function BudgetsPage() {
                   <td className="num">{inr(b.paid_amount)}</td>
                   <td>
                     {b.status === 'validated'
-                      ? <span className="pill green" title="Validated"><IcCheckCircle /> Validated</span>
-                      : <span className="pill amber" title="Not validated"><IcAlert /> Not validated</span>}
+                      ? <span className="pill green" title="Active budget"><IcCheckCircle /> Active</span>
+                      : b.status === 'superseded'
+                        ? <span className="pill" title="Historical budget">Superseded</span>
+                        : <span className="pill amber" title="Draft budget"><IcAlert /> Draft</span>}
                   </td>
                   <td>
                     <div className="flex" style={{ gap: 5 }}>
                       <button className="btn xs icon-action" aria-label="View budget" title="View budget details" onClick={() => openDetail(b)}><IcEye /></button>
-                      {can('edit') && <button className="btn xs icon-action" aria-label="Edit budget" title="Edit budget" onClick={() => openEdit(b)}><IcEdit /></button>}
-                      {can('validate') && b.status === 'draft' && <button className="btn xs green icon-action" aria-label="Validate budget" title="Validate budget" onClick={() => setStatus(b, 'validated')}><IcCheckCircle /></button>}
-                      {can('validate') && b.status === 'validated' && <button className="btn xs icon-action" aria-label="Move budget to draft" title="Move back to draft" onClick={() => setStatus(b, 'draft')}><IcUndo /></button>}
-                      {can('delete') && <button className="btn xs danger icon-action" aria-label="Delete budget" title="Delete budget" onClick={() => del(b)}><IcTrash /></button>}
+                      {!readOnly && can('edit') && b.status === 'draft' && <button className="btn xs icon-action" aria-label="Edit budget" title="Edit budget" onClick={() => openEdit(b)}><IcEdit /></button>}
+                      {!readOnly && can('validate') && b.status === 'draft' && <button className="btn xs green icon-action" aria-label="Validate budget" title="Validate budget" onClick={() => setStatus(b, 'validated')}><IcCheckCircle /></button>}
+                      {!readOnly && can('validate') && b.status === 'validated' && <button className="btn xs icon-action" aria-label="Move budget to draft" title="Move back to draft" onClick={() => setStatus(b, 'draft')}><IcUndo /></button>}
+                      {!readOnly && can('delete') && b.status === 'draft' && <button className="btn xs danger icon-action" aria-label="Delete budget" title="Delete budget" onClick={() => del(b)}><IcTrash /></button>}
                     </div>
                   </td>
                 </tr>
@@ -233,12 +319,12 @@ export default function BudgetsPage() {
             </button></>}>
           <div className="form-grid" style={{ marginBottom: 14 }}>
             <div className="field"><label>Project *</label>
-              <SearchableSelect className="input" disabled={!!modal.id} value={modal.project_id} onChange={(e) => setModal({ ...modal, project_id: e.target.value, subproject_id: '' })}>
+              <SearchableSelect className="input" disabled={!!modal.id || !!defaultProjectId} value={modal.project_id} onChange={(e) => setModal({ ...modal, project_id: e.target.value, subproject_id: '' })}>
                 {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </SearchableSelect>
             </div>
             <div className="field"><label>Sub Project (Tower) *</label>
-              <SearchableSelect className="input" disabled={!!modal.id} value={modal.subproject_id} onChange={(e) => setModal({ ...modal, subproject_id: e.target.value })}>
+              <SearchableSelect className="input" disabled={!!modal.id || !!defaultSubprojectId} value={modal.subproject_id} onChange={(e) => setModal({ ...modal, subproject_id: e.target.value })}>
                 <option value="">Select tower…</option>
                 {subs.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </SearchableSelect>
@@ -271,53 +357,91 @@ export default function BudgetsPage() {
               onClick={() => fileRef.current?.click()}>
               <div style={{ fontSize: 24 }}>📄</div>
               <div className="strong" style={{ marginTop: 2 }}>{modal.file ? modal.file.name : 'Click to choose .xlsx / .xls / .csv'}</div>
-              <div className="hint">Header row: WBS | Budget Head | Description | Unit | Quantity | Rates | TDS % (optional) | Amount | Type.</div>
+              <div className="hint">Header row: Budget Head | WBS | Amount | Type.</div>
               {modal.fileNote && <div className="pill green" style={{ marginTop: 8 }}>✓ {modal.fileNote}</div>}
+              {modal.fileError && <div className="wbs-validation-error" role="alert" style={{ marginTop: 8 }}>{modal.fileError}</div>}
             </div>
           )}
 
           {modal.mode === 'manual' && (
             <>
-              <datalist id="head-codes">{headCodes.map((c) => <option key={c.id} value={c.code}>{c.head}</option>)}</datalist>
               <div className="table-wrap card" style={{ boxShadow: 'none', maxHeight: 340, overflowY: 'auto' }}>
                 <table className="tbl">
-                  <thead><tr><th>Budget Head</th><th>WBS</th><th>Description</th><th style={{ width: 130 }}>Unit</th><th style={{ width: 90 }}>Qty</th><th style={{ width: 110 }}>Rate</th><th style={{ width: 92 }}>TDS %</th><th className="num">Amount</th><th></th></tr></thead>
+                  <thead><tr><th>Budget Head</th><th>WBS</th><th className="num">Amount</th><th>Type</th><th></th></tr></thead>
                   <tbody>
-                    {modal.items.map((it, i) => (
-                      <tr key={i}>
+                    {modal.items.map((it, i) => {
+                      const rowWbsOptions = wbsOptionsForHead(it.budget_head);
+                      const rowCode = codeOf(it);
+                      const hasRowHead = !it.budget_head || allowedBudgetHeads.some((h) => h.label === it.budget_head);
+                      const rowHeadOptions = hasRowHead ? allowedBudgetHeads : [...allowedBudgetHeads, { id: `legacy-${it.budget_head}`, label: it.budget_head }];
+                      return (
+                        <tr key={i}>
+                          <td>
+                            <SearchableSelect
+                              className="input sm"
+                              style={{ minWidth: 190 }}
+                              value={it.budget_head || ''}
+                              onChange={(e) => {
+                                const nextHead = e.target.value;
+                                const nextOptions = wbsOptionsForHead(nextHead);
+                                const autoTopObj = nextOptions.find((c) => c.depth === 0) || nextOptions[0] || null;
+                                const patch = { budget_head: nextHead, wbs_code: autoTopObj?.code || '' };
+                                if (wbsDraft?.index === i) setWbsDraft(null);
+                                setItem(i, patch);
+                              }}
+                            >
+                              <option value="">{allowedBudgetHeads.length ? '— Select head —' : 'No heads assigned'}</option>
+                              {rowHeadOptions.map((h) => {
+                                const headKey = String(h.label || '').trim().toLowerCase();
+                                const takenIdx = modal.items.findIndex(
+                                  (other, otherIdx) => otherIdx !== i && String(other.budget_head || '').trim().toLowerCase() === headKey,
+                                );
+                                const label = takenIdx >= 0 ? `${h.label} (used in row ${takenIdx + 1})` : h.label;
+                                return <option key={h.id} value={h.label} disabled={takenIdx >= 0}>{label}</option>;
+                              })}
+                            </SearchableSelect>
+                          </td>
+                          <td>
+                            {wbsDraft?.index === i ? (
+                              <div className="flex" style={{ gap: 4 }}>
+                                <input className="input sm mono" style={{ minWidth: 145 }} autoFocus
+                                  aria-label="New main WBS code" placeholder="Enter main WBS code"
+                                  value={wbsDraft.code} disabled={busy}
+                                  onChange={(e) => setWbsDraft({ ...wbsDraft, code: e.target.value })} />
+                                <button type="button" className="btn xs" disabled={busy || !wbsDraft.code.trim()}
+                                  onClick={() => createMainWbs(i)}>{busy ? '…' : 'Create'}</button>
+                                <button type="button" className="btn xs" disabled={busy} onClick={() => setWbsDraft(null)}>Cancel</button>
+                              </div>
+                            ) : rowCode ? (
+                              <input className="input sm mono" style={{ minWidth: 165 }} value={rowCode} readOnly
+                                title="Budget lines use only the main WBS code" />
+                            ) : (
+                              <button type="button" className="btn xs" disabled={!it.budget_head || !modal.subproject_id || busy}
+                                onClick={() => setWbsDraft({ index: i, code: '' })}>
+                                Create main WBS
+                              </button>
+                            )}
+                          </td>
+                        <td className="num"><input className="input sm" type="number" min="0" step="0.01" value={it.amount} onChange={(e) => setItem(i, { amount: e.target.value })} /></td>
                         <td>
-                          {options.budget_head ? (
-                            <AddableSelect size="sm" style={{ minWidth: 190 }} value={it.budget_head} valueKey="label" options={options.budget_head}
-                              addType="budget_head" addTitle="Add budget head" placeholder="—"
-                              onChange={(v) => setItem(i, { budget_head: v })} />
-                          ) : <input className="input sm" value={it.budget_head} onChange={(e) => setItem(i, { budget_head: e.target.value })} placeholder="Earth Work" />}
-                        </td>
-                        <td>
-                          <input className="input sm" style={{ width: 140 }} list="head-codes" value={codeOf(it)} onChange={(e) => setItem(i, { wbs_code: e.target.value })} placeholder="PL1378-Bldg-1" onBlur={() => fillHead(i)} />
-                        </td>
-                        <td><input className="input sm" value={it.description} onChange={(e) => setItem(i, { description: e.target.value })} /></td>
-                        <td>
-                          <AddableSelect size="sm" value={it.unit} valueKey="label" options={options.unit}
-                            addType="unit" addTitle="Add unit" placeholder="—"
-                            onChange={(v) => setItem(i, { unit: v })} />
-                        </td>
-                        <td><input className="input sm" type="number" value={it.quantity} onChange={(e) => setItem(i, { quantity: e.target.value })} /></td>
-                        <td><input className="input sm" type="number" value={it.rate} onChange={(e) => setItem(i, { rate: e.target.value })} /></td>
-                        <td>
-                          <select className="input sm" aria-label="TDS %" value={it.tds_percent ?? ''} onChange={(e) => setItem(i, { tds_percent: e.target.value })}>
-                            <option value="">—</option>
-                            {(options.tds_rate || []).map((r) => <option key={r.id} value={r.value}>{Number(r.value)}%</option>)}
+                          <select className="input sm" aria-label="Budget type" value={it.type || ''} onChange={(e) => setItem(i, { type: e.target.value })}>
+                            <option value="">— Select type —</option>
+                            {['Building', 'Development', 'Technical'].map((type) => <option key={type} value={type}>{type}</option>)}
                           </select>
                         </td>
-                        <td className="num strong">{inr(lineAmount(it), false)}</td>
                         <td><button type="button" className="btn xs danger icon-action" aria-label="Remove budget row" title="Remove row" onClick={() => removeItem(i)}><IcX /></button></td>
                       </tr>
-                    ))}
+                    );
+                    })}
                   </tbody>
                 </table>
               </div>
               <div className="flex-between mt14" style={{ flexWrap: 'wrap', gap: 8 }}>
-                <button type="button" className="btn sm icon-action" aria-label="Add budget line" title="Add budget line" onClick={addItem}><IcPlus /></button>
+                <button type="button" className="btn sm icon-action"
+                  disabled={allowedBudgetHeads.length > 0 && modal.items.length >= allowedBudgetHeads.length}
+                  title={allowedBudgetHeads.length > 0 && modal.items.length >= allowedBudgetHeads.length ? 'All assigned budget heads are already added' : 'Add budget line'}
+                  aria-label="Add budget line"
+                  onClick={addItem}><IcPlus /></button>
                 <div className="sum-strip">
                   <div><div className="k">Lines</div><div className="v">{filledRows}</div></div>
                   <div><div className="k">Total</div><div className="v big">{inr(manualTotal)}</div></div>
@@ -335,24 +459,21 @@ export default function BudgetsPage() {
             <div><span className="muted">Project: </span><b>{detail.project?.name}</b></div>
             <div><span className="muted">Tower: </span><b>{detail.subproject?.name}</b></div>
             <div><span className="muted">Status: </span>{detail.status === 'validated'
-              ? <span className="pill green"><IcCheckCircle /> Validated</span>
-              : <span className="pill amber"><IcAlert /> Not validated</span>}</div>
+              ? <span className="pill green"><IcCheckCircle /> Active</span>
+              : detail.status === 'superseded'
+                ? <span className="pill">Superseded</span>
+                : <span className="pill amber"><IcAlert /> Draft</span>}</div>
             <div><span className="muted">Created: </span>{fmtDate(detail.created_at)}</div>
           </div>
           <div className="table-wrap card" style={{ boxShadow: 'none', maxHeight: 480, overflowY: 'auto' }}>
             <table className="tbl">
-              <thead><tr><th>Sr</th><th>Budget Head</th><th>WBS</th><th>Description</th><th>Unit</th><th className="num">Qty</th><th className="num">Rate</th><th className="num">TDS %</th><th className="num">Amount</th><th>Type</th></tr></thead>
+              <thead><tr><th>Sr</th><th>Budget Head</th><th>WBS</th><th className="num">Amount</th><th>Type</th></tr></thead>
               <tbody>
                 {detail.items?.map((it) => (
                   <tr key={it.id}>
                     <td className="muted">{it.sr_no}</td>
                     <td className="strong">{it.budget_head || '—'}</td>
                     <td className="mono">{it.wbs_code || '—'}</td>
-                    <td>{it.description}</td>
-                    <td>{it.unit || '—'}</td>
-                    <td className="num">{Number(it.quantity)}</td>
-                    <td className="num">{inr(it.rate, false)}</td>
-                    <td className="num">{it.tds_percent !== null && it.tds_percent !== undefined && it.tds_percent !== '' ? `${Number(it.tds_percent)}%` : '—'}</td>
                     <td className="num strong">{inr(it.amount, false)}</td>
                     <td>{it.type ? <span className="pill blue">{it.type}</span> : '—'}</td>
                   </tr>
@@ -366,6 +487,8 @@ export default function BudgetsPage() {
           </div>
         </Modal>
       )}
-    </AppShell>
+    </>
   );
+
+  return embedded ? content : <AppShell title="Budget" crumbs={<><b>Home</b> • Budget</>}>{content}</AppShell>;
 }

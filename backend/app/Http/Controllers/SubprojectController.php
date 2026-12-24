@@ -3,16 +3,19 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Models\Project;
 use App\Models\Subproject;
 use App\Support\ModuleHooks;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 
 class SubprojectController extends Controller
 {
     public function index(Request $request)
     {
-        $q = Subproject::with(['project:id,name,short_code', 'members:id,name,email,user_type'])
+        $q = Subproject::with(['project:id,name,short_code,building_type_id', 'members:id,name,email,user_type'])
             ->orderBy('name')->orderBy('id');
         if ($request->filled('project_id')) {
             $q->where('project_id', $request->project_id);
@@ -110,10 +113,12 @@ class SubprojectController extends Controller
             'name' => 'required|string|max:255',
             'code' => 'nullable|string|max:50',
             'location' => 'nullable|string|max:255',
-            'building_type_id' => 'nullable|integer',
-            'construction_type_id' => 'nullable|integer',
-            'budget_head_ids' => 'nullable|array',
+            'building_type_id' => 'required|integer',
+            'construction_type_id' => 'required|integer',
+            'budget_head_ids' => 'required|array|min:1',
             'budget_head_ids.*' => 'integer',
+            'copy_budget_heads_to_subproject_ids' => 'nullable|array',
+            'copy_budget_heads_to_subproject_ids.*' => 'exists:subprojects,id',
             'member_ids' => 'nullable|array',
             'member_ids.*' => 'exists:users,id',
             'copy_to_subproject_ids' => 'nullable|array',
@@ -121,18 +126,30 @@ class SubprojectController extends Controller
         ]);
 
         $headIds = collect($data['budget_head_ids'] ?? [])->map(fn ($id) => (int) $id)->filter()->unique()->values()->all();
+        $project = Project::findOrFail($data['project_id']);
+        $effectiveBtId = $project->building_type_id ? (int) $project->building_type_id : (int) $data['building_type_id'];
+        $effectiveCtId = $project->construction_type_id ? (int) $project->construction_type_id : (int) $data['construction_type_id'];
+        $this->assertHeadsMatchProjectOrBuildingType($project, $effectiveBtId, $headIds);
 
-        return DB::transaction(function () use ($data, $headIds) {
+        return DB::transaction(function () use ($data, $headIds, $effectiveBtId, $effectiveCtId) {
             $sub = Subproject::create([
                 'project_id' => $data['project_id'],
                 'name' => $data['name'],
                 'code' => $data['code'] ?? null,
                 'location' => $data['location'] ?? null,
-                'building_type_id' => $data['building_type_id'] ?? null,
-                'construction_type_id' => $data['construction_type_id'] ?? null,
+                'building_type_id' => $effectiveBtId,
+                'construction_type_id' => $effectiveCtId,
             ]);
             $this->syncBudgetHeads($sub->id, $headIds);
             $sub->setAttribute('budget_head_ids', $headIds);
+
+            // "Assign same budget heads to other towers"
+            foreach ($data['copy_budget_heads_to_subproject_ids'] ?? [] as $otherId) {
+                $other = Subproject::where('project_id', $data['project_id'])->find($otherId);
+                if ($other) {
+                    $this->syncBudgetHeadsWithoutDetaching($other->id, $headIds);
+                }
+            }
 
             $memberIds = $data['member_ids'] ?? [];
             $sub->members()->sync($memberIds);
@@ -157,10 +174,12 @@ class SubprojectController extends Controller
             'name' => 'required|string|max:255',
             'code' => 'nullable|string|max:50',
             'location' => 'nullable|string|max:255',
-            'building_type_id' => 'nullable|integer',
-            'construction_type_id' => 'nullable|integer',
-            'budget_head_ids' => 'nullable|array',
+            'building_type_id' => 'sometimes|required|integer',
+            'construction_type_id' => 'sometimes|required|integer',
+            'budget_head_ids' => 'sometimes|required|array|min:1',
             'budget_head_ids.*' => 'integer',
+            'copy_budget_heads_to_subproject_ids' => 'nullable|array',
+            'copy_budget_heads_to_subproject_ids.*' => 'exists:subprojects,id',
             'member_ids' => 'nullable|array',
             'member_ids.*' => 'exists:users,id',
             'copy_to_subproject_ids' => 'nullable|array',
@@ -170,11 +189,30 @@ class SubprojectController extends Controller
 
         $hasHeads = array_key_exists('budget_head_ids', $data);
         $headIds = collect($data['budget_head_ids'] ?? [])->map(fn ($id) => (int) $id)->filter()->unique()->values()->all();
+        $project = Project::find($subproject->project_id);
+        $effectiveBtId = $project?->building_type_id
+            ? (int) $project->building_type_id
+            : (isset($data['building_type_id']) ? (int) $data['building_type_id'] : ($subproject->building_type_id ? (int) $subproject->building_type_id : null));
+        if ($project?->building_type_id) {
+            $data['building_type_id'] = (int) $project->building_type_id;
+        }
+        if ($project?->construction_type_id) {
+            $data['construction_type_id'] = (int) $project->construction_type_id;
+        }
+        if ($hasHeads && $effectiveBtId) {
+            $this->assertHeadsMatchProjectOrBuildingType($project, $effectiveBtId, $headIds);
+        }
 
         return DB::transaction(function () use ($data, $subproject, $hasHeads, $headIds) {
             $subproject->update(array_intersect_key($data, array_flip(['name', 'code', 'location', 'building_type_id', 'construction_type_id', 'is_active'])));
             if ($hasHeads) {
                 $this->syncBudgetHeads($subproject->id, $headIds);
+                foreach ($data['copy_budget_heads_to_subproject_ids'] ?? [] as $otherId) {
+                    $other = Subproject::where('project_id', $subproject->project_id)->where('id', '!=', $subproject->id)->find($otherId);
+                    if ($other) {
+                        $this->syncBudgetHeadsWithoutDetaching($other->id, $headIds);
+                    }
+                }
             }
             $subproject->setAttribute(
                 'budget_head_ids',
@@ -239,5 +277,75 @@ class SubprojectController extends Controller
             'updated_at' => $now,
         ], $headIds);
         DB::table('subproject_budget_heads')->insert($rows);
+    }
+
+    private function syncBudgetHeadsWithoutDetaching(int $subprojectId, array $headIds): void
+    {
+        if (! $headIds) {
+            return;
+        }
+        $existing = DB::table('subproject_budget_heads')
+            ->where('subproject_id', $subprojectId)
+            ->whereIn('budget_head_id', $headIds)
+            ->pluck('budget_head_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+        $missing = array_values(array_diff($headIds, $existing));
+        if (! $missing) {
+            return;
+        }
+        $now = now();
+        $rows = array_map(fn ($id) => [
+            'subproject_id' => $subprojectId,
+            'budget_head_id' => $id,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ], $missing);
+        DB::table('subproject_budget_heads')->insert($rows);
+    }
+
+    private function assertHeadsMatchProjectOrBuildingType(?Project $project, ?int $buildingTypeId, array $headIds): void
+    {
+        if (empty($headIds)) {
+            return;
+        }
+        if ($project && Schema::hasTable('project_budget_heads')) {
+            $projectHeadIds = DB::table('project_budget_heads')
+                ->where('project_id', $project->id)
+                ->pluck('budget_head_id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+            if (! empty($projectHeadIds)) {
+                $invalidIds = array_values(array_diff($headIds, $projectHeadIds));
+                if (! empty($invalidIds)) {
+                    $invalidLabels = DB::table('master_options')->whereIn('id', $invalidIds)->pluck('label')->implode(', ');
+                    throw ValidationException::withMessages([
+                        'budget_head_ids' => "Only budget heads included on {$project->name} can be assigned. Invalid: {$invalidLabels}.",
+                    ]);
+                }
+
+                return;
+            }
+        }
+        if (! $buildingTypeId || ! Schema::hasTable('building_type_heads')) {
+            return;
+        }
+        $mappedIds = DB::table('building_type_heads')
+            ->where('building_type_id', $buildingTypeId)
+            ->pluck('budget_head_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+        if (empty($mappedIds)) {
+            return;
+        }
+        $invalidIds = array_values(array_diff($headIds, $mappedIds));
+        if (empty($invalidIds)) {
+            return;
+        }
+        $btLabel = DB::table('master_options')->where('id', $buildingTypeId)->value('label') ?: "building type #{$buildingTypeId}";
+        $invalidLabels = DB::table('master_options')->whereIn('id', $invalidIds)->pluck('label')->implode(', ');
+        throw ValidationException::withMessages([
+            'budget_head_ids' => "Only budget heads mapped to {$btLabel} can be assigned. Invalid: {$invalidLabels}.",
+        ]);
     }
 }

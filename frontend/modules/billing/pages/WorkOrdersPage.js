@@ -28,7 +28,7 @@ const matchingBudgetHead = (wbsCode, heads) => {
     .sort((left, right) => right.length - left.length)[0] || '';
 };
 
-export default function WorkOrdersPage() {
+export default function WorkOrdersPage({ embedded = false, defaultProjectId = '', defaultSubprojectId = '', readOnly = false } = {}) {
   const { user } = useAuth();
   const toast = useToast();
   const options = useOptions();
@@ -58,13 +58,15 @@ export default function WorkOrdersPage() {
   const load = useCallback(async () => {
     try {
       const params = new URLSearchParams({ page: String(page) });
+      if (defaultProjectId) params.set('project_id', String(defaultProjectId));
+      if (defaultSubprojectId) params.set('subproject_id', String(defaultSubprojectId));
       if (search) params.set('search', search);
       if (statusFilter) params.set('status', statusFilter);
       const result = await apiGet(`/work-orders?${params}`);
       setOrders(result.data || []);
       setMeta(result);
     } catch (e) { toast(errMsg(e), 'err'); }
-  }, [page, search, statusFilter, toast]);
+  }, [page, search, statusFilter, defaultProjectId, defaultSubprojectId, toast]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -131,10 +133,10 @@ export default function WorkOrdersPage() {
   const openCreate = async () => {
     let formOptions;
     try { formOptions = await loadFormOptions(); } catch (e) { toast(errMsg(e), 'err'); return; }
-    const p0 = formOptions.projects[0];
+    const p0 = (defaultProjectId && formOptions.projects.find((p) => String(p.id) === String(defaultProjectId))) || formOptions.projects[0];
     setModal({
       mode: 'manual',
-      project_id: p0?.id || '', subproject_id: '', billing_company_id: formOptions.companies[0]?.id || '', vendor_id: formOptions.vendors[0]?.id || '',
+      project_id: p0?.id || '', subproject_id: defaultSubprojectId ? Number(defaultSubprojectId) : '', billing_company_id: formOptions.companies[0]?.id || '', vendor_id: formOptions.vendors[0]?.id || '',
       category: 'contractor', category_type: 'material_labour', reference_number: '',
       order_date: new Date().toISOString().slice(0, 10), expected_date: '',
       min_billing_limit: 0, billing_cycle: 'Monthly', payment_duration: '45 days',
@@ -285,18 +287,18 @@ export default function WorkOrdersPage() {
   });
   const hasBudgetWbsOverrun = budgetWbsPreview.some((head) => !head.within_budget);
 
-  return (
-    <AppShell title="Work Order" crumbs={<><b>Home</b> • Work Order • Work Order</>}>
+  const content = (
+    <>
       <div className="page-head">
-        <h1>Work Orders</h1>
-        <span className="sub">{isVendor ? 'Your assigned work orders — raise abstracts against them' : 'BOQ-based work orders for contractors and consultants'}</span>
+        <div>{embedded ? <h3 className="card-title" style={{ margin: 0 }}>Work Orders</h3> : <h1>Work Orders</h1>}
+        <span className="sub">{readOnly ? 'Combined work orders across all towers (read-only). Select a tower to create or edit.' : (isVendor ? 'Your assigned work orders — raise abstracts against them' : 'BOQ-based work orders for contractors and consultants')}</span></div>
         <div className="actions">
           <input className="input" style={{ width: 220 }} placeholder="Search order no. / vendor…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
           <SearchableSelect className="input" style={{ width: 130 }} value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
             <option value="">All status</option><option value="validated">{isVendor ? 'Approved' : 'Validated'}</option><option value="closed">Closed</option>{!isVendor && <option value="draft">Draft</option>}
           </SearchableSelect>
-          <Link className="btn" href="/settings/wbs?tab=wbs">Heads & WBS</Link>
-          {can('create') && <button className="btn primary" onClick={openCreate}>+ Add Order</button>}
+          {!embedded && <Link className="btn" href="/settings/wbs?tab=wbs">Heads & WBS</Link>}
+          {!readOnly && can('create') && <button className="btn primary" onClick={openCreate}>+ Add Order</button>}
         </div>
       </div>
 
@@ -319,9 +321,9 @@ export default function WorkOrdersPage() {
                   <td>
                     <div className="flex" style={{ gap: 5 }}>
                       <button className="btn xs icon-action" aria-label="Download work order PDF" title="Print / download PDF" onClick={() => window.open(`/work-orders/${w.id}?print=1`, '_blank')}><IcDownload /></button>
-                      {!isVendor && can('edit') && <button className="btn xs icon-action" aria-label="Edit work order" title="Edit work order" onClick={() => openEdit(w)}><IcEdit /></button>}
-                      {!isVendor && can('validate') && w.status === 'draft' && <button className="btn xs green icon-action" aria-label="Validate work order" title="Validate work order" onClick={() => setStatus(w, 'validated')}><IcCheckCircle /></button>}
-                      {!isVendor && can('delete') && <button className="btn xs danger icon-action" aria-label="Delete work order" title="Delete work order" onClick={() => del(w)}><IcTrash /></button>}
+                      {!readOnly && !isVendor && can('edit') && <button className="btn xs icon-action" aria-label="Edit work order" title="Edit work order" onClick={() => openEdit(w)}><IcEdit /></button>}
+                      {!readOnly && !isVendor && can('validate') && w.status === 'draft' && <button className="btn xs green icon-action" aria-label="Validate work order" title="Validate work order" onClick={() => setStatus(w, 'validated')}><IcCheckCircle /></button>}
+                      {!readOnly && !isVendor && can('delete') && <button className="btn xs danger icon-action" aria-label="Delete work order" title="Delete work order" onClick={() => del(w)}><IcTrash /></button>}
                     </div>
                   </td>
                 </tr>
@@ -338,12 +340,12 @@ export default function WorkOrdersPage() {
           footer={<><button className="btn" onClick={() => setModal(null)}>Cancel</button><button className="btn primary" disabled={busy} onClick={save}>{busy ? <span className="spinner" /> : modal.id ? 'Save Changes' : 'Create Work Order'}</button></>}>
           <div className="form-grid" style={{ marginBottom: 16 }}>
             <div className="field"><label>Project *</label>
-              <SearchableSelect className="input" value={modal.project_id} onChange={(e) => setModal({ ...modal, project_id: e.target.value, subproject_id: '' })}>
+              <SearchableSelect className="input" disabled={!!modal.id || !!defaultProjectId} value={modal.project_id} onChange={(e) => setModal({ ...modal, project_id: e.target.value, subproject_id: '' })}>
                 {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </SearchableSelect>
             </div>
             <div className="field"><label>Sub Project (Tower) *</label>
-              <SearchableSelect className="input" value={modal.subproject_id} onChange={(e) => setModal({ ...modal, subproject_id: e.target.value })}>
+              <SearchableSelect className="input" disabled={!!modal.id || !!defaultSubprojectId} value={modal.subproject_id} onChange={(e) => setModal({ ...modal, subproject_id: e.target.value })}>
                 <option value="">Select tower…</option>
                 {subs.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </SearchableSelect>
@@ -530,6 +532,8 @@ export default function WorkOrdersPage() {
           )}
         </Modal>
       )}
-    </AppShell>
+    </>
   );
+
+  return embedded ? content : <AppShell title="Work Order" crumbs={<><b>Home</b> • Work Order • Work Order</>}>{content}</AppShell>;
 }

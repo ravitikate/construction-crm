@@ -22,8 +22,8 @@ class DashboardData
         $pendingForMe = $user ? self::pendingQuery($user)->count() : 0;
 
         return array_merge($stats, [
-            'budgets' => Budget::count(),
-            'budget_value' => (float) Budget::sum('total_amount'),
+            'budgets' => Budget::where('status', '!=', 'superseded')->count(),
+            'budget_value' => (float) Budget::where('status', 'validated')->sum('total_amount'),
             'work_orders' => WorkOrder::count(),
             'work_order_value' => (float) WorkOrder::where('status', 'validated')->sum('total_amount'),
             'bills_total' => AbstractBill::count(),

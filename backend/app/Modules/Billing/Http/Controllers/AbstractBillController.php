@@ -41,6 +41,7 @@ class AbstractBillController extends Controller
         if ($request->filled('status')) $q->where('status', $request->status);
         if ($request->filled('work_order_id')) $q->where('work_order_id', $request->work_order_id);
         if ($request->filled('project_id')) $q->whereHas('workOrder', fn ($w) => $w->where('project_id', $request->project_id));
+        if ($request->filled('subproject_id')) $q->whereHas('workOrder', fn ($w) => $w->where('subproject_id', $request->subproject_id));
         if ($request->filled('search')) {
             $s = $request->search;
             $q->where(fn ($search) => $search->where('abstract_number', 'like', "%{$s}%")
@@ -114,6 +115,12 @@ class AbstractBillController extends Controller
     {
         $q = AbstractBill::with(['workOrder.project', 'workOrder.subproject', 'workOrder.vendor'])
             ->where('status', 'approved')->orderByDesc('id');
+        if ($request->filled('project_id')) {
+            $q->whereHas('workOrder', fn ($w) => $w->where('project_id', $request->project_id));
+        }
+        if ($request->filled('subproject_id')) {
+            $q->whereHas('workOrder', fn ($w) => $w->where('subproject_id', $request->subproject_id));
+        }
         if ($request->filled('search')) {
             $search = $request->search;
             $q->where(fn ($query) => $query->where('abstract_number', 'like', "%{$search}%")

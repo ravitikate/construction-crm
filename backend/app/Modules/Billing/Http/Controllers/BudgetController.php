@@ -7,15 +7,17 @@ use App\Modules\Billing\Models\Budget;
 use App\Modules\Billing\Models\BudgetItem;
 use App\Models\Project;
 use App\Models\Subproject;
+use App\Support\WbsMatcher;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use App\Modules\Settings\Models\WbsCode;
+use Illuminate\Validation\ValidationException;
 use App\Modules\Billing\Imports\RowsImport;
 use Maatwebsite\Excel\Facades\Excel;
 use App\Modules\Billing\Models\Payment;
 use App\Modules\Billing\Models\WorkOrder;
 use App\Modules\Billing\Models\WorkOrderItem;
 use App\Services\ActivityLogger;
-use App\Support\WbsMatcher;
 
 class BudgetController extends Controller
 {
@@ -106,7 +108,7 @@ class BudgetController extends Controller
     }
 
     /**
-     * Manual creation: { project_id, subproject_id, title, notes?, items: [{budget_head, wbs_code, description, unit, quantity, rate, amount, type}] }
+     * Manual creation: { project_id, subproject_id, title, notes?, items: [{budget_head, wbs_code, amount, type}] }
      */
     public function store(Request $request)
     {
@@ -118,18 +120,20 @@ class BudgetController extends Controller
             'items' => 'required|array|min:1',
             'items.*.budget_head' => 'nullable|string|max:255',
             'items.*.wbs_code' => 'nullable|string|max:100',
-            'items.*.description' => 'nullable|string',
-            'items.*.unit' => 'nullable|string|max:30',
-            'items.*.quantity' => 'nullable|numeric|min:0',
-            'items.*.rate' => 'nullable|numeric|min:0',
             'items.*.amount' => 'nullable|numeric|min:0',
             'items.*.type' => 'nullable|string|max:50',
         ]);
 
+        $this->assertNoDuplicateHeads($data['items']);
+        $this->assertMainWbsCodes((int) $data['subproject_id'], $data['items']);
+
         return DB::transaction(function () use ($data, $request) {
+            $tower = Subproject::query()->whereKey($data['subproject_id'])->lockForUpdate()->firstOrFail();
+            $this->assertCanCreateRevision($tower);
+
             $budget = Budget::create([
                 'project_id' => $data['project_id'],
-                'subproject_id' => $data['subproject_id'],
+                'subproject_id' => $tower->id,
                 'title' => $data['title'],
                 'notes' => $data['notes'] ?? null,
                 'status' => 'draft',
@@ -143,8 +147,6 @@ class BudgetController extends Controller
                 BudgetItem::create([
                     'budget_id' => $budget->id, 'sr_no' => $i + 1,
                     'budget_head' => $it['budget_head'] ?? null, 'wbs_code' => $it['wbs_code'] ?? null,
-                    'description' => $it['description'] ?? null, 'unit' => $it['unit'] ?? null,
-                    'quantity' => $it['quantity'] ?? 1, 'rate' => $it['rate'] ?? 0, 'tds_percent' => isset($it['tds_percent']) && $it['tds_percent'] !== '' ? (float) $it['tds_percent'] : null,
                     'amount' => $amount, 'type' => $it['type'] ?? null,
                 ]);
             }
@@ -161,7 +163,10 @@ class BudgetController extends Controller
      */
     public function parse(Request $request)
     {
-        $request->validate(['file' => 'required|file|mimes:xlsx,xls,csv,txt|max:10240']);
+        $request->validate([
+            'file' => 'required|file|mimes:xlsx,xls,csv,txt|max:10240',
+            'subproject_id' => 'nullable|exists:subprojects,id',
+        ]);
 
         try {
             [$items, $error] = $this->parseRows($request->file('file'));
@@ -173,6 +178,9 @@ class BudgetController extends Controller
         }
         if (count($items) === 0) {
             return response()->json(['message' => 'No data rows found in the file.'], 422);
+        }
+        if ($request->filled('subproject_id')) {
+            $this->assertMainWbsCodes((int) $request->subproject_id, $items);
         }
 
         return response()->json(['items' => $items, 'count' => count($items)]);
@@ -200,35 +208,23 @@ class BudgetController extends Controller
         };
 
         $iWbs = $col(['wbs']); $iHead = $col(['budget head', 'budget_head', 'head']);
-        $iDesc = $col(['description', 'desc']); $iUnit = $col(['unit']);
-        $iQty = $col(['quantity', 'qty']); $iRate = $col(['rate']); $iTds = $col(['tds', 'tds %', 'tds_percent', 'tds percent']);
         $iAmount = $col(['amount']); $iType = $col(['type']);
 
-        if ($iDesc === null && $iHead === null) {
-            return [[], 'Header row not recognised. Expected columns like: WBS, Budget Head, Description, Unit, Quantity, Rates, Amount, Type.'];
+        if ($iHead === null && $iWbs === null) {
+            return [[], 'Header row not recognised. Expected columns: Budget Head, WBS, Amount, Type.'];
         }
 
         $items = [];
         foreach ($rows as $r) {
-            $desc = trim((string) ($iDesc !== null ? ($r[$iDesc] ?? '') : ''));
             $head = trim((string) ($iHead !== null ? ($r[$iHead] ?? '') : ''));
             $wbs = trim((string) ($iWbs !== null ? ($r[$iWbs] ?? '') : ''));
-            if ($desc === '' && $head === '' && $wbs === '') continue; // skip blank rows
+            if ($head === '' && $wbs === '') continue; // skip blank rows
 
-            $qty = $iQty !== null ? $this->num($r[$iQty] ?? 0) : 1;
-            $rate = $iRate !== null ? $this->num($r[$iRate] ?? 0) : 0;
             $amount = $iAmount !== null ? $this->num($r[$iAmount] ?? 0) : 0;
-            if ($amount == 0) $amount = round($qty * $rate, 2);
-            if ($amount == 0 && $rate == 0 && $qty > 0) $rate = 0;
 
             $items[] = [
                 'budget_head' => $head ?: null,
                 'wbs_code' => $wbs ?: null,
-                'description' => $desc ?: $head ?: null,
-                'unit' => $iUnit !== null ? (trim((string) ($r[$iUnit] ?? '')) ?: null) : null,
-                'quantity' => $qty,
-                'rate' => $rate,
-                'tds_percent' => $iTds !== null ? $num($r[$iTds] ?? 0) : null,
                 'amount' => round($amount, 2),
                 'type' => $iType !== null ? (trim((string) ($r[$iType] ?? '')) ?: null) : null,
             ];
@@ -239,7 +235,7 @@ class BudgetController extends Controller
 
     /**
      * Excel upload (multipart/form-data):
-     *   file: xlsx/csv with columns WBS | Budget Head | Description | Unit | Quantity | Rates | Amount | Type
+     *   file: xlsx/csv with columns Budget Head | WBS | Amount | Type
      *   project_id, subproject_id, title
      * First row is treated as the header row.
      */
@@ -259,10 +255,13 @@ class BudgetController extends Controller
         if (count($items) === 0) {
             return response()->json(['message' => 'No data rows found in the file.'], 422);
         }
+        $this->assertMainWbsCodes((int) $data['subproject_id'], $items);
 
         return DB::transaction(function () use ($data, $items, $request) {
+            $tower = Subproject::query()->whereKey($data['subproject_id'])->lockForUpdate()->firstOrFail();
+            $this->assertCanCreateRevision($tower);
             $budget = Budget::create([
-                'project_id' => $data['project_id'], 'subproject_id' => $data['subproject_id'],
+                'project_id' => $data['project_id'], 'subproject_id' => $tower->id,
                 'title' => $data['title'], 'status' => 'draft', 'created_by' => $request->user()->id,
             ]);
             $total = $this->writeItems($budget, $items);
@@ -283,36 +282,86 @@ class BudgetController extends Controller
             BudgetItem::create([
                 'budget_id' => $budget->id, 'sr_no' => $i + 1,
                 'budget_head' => $it['budget_head'] ?? null, 'wbs_code' => $it['wbs_code'] ?? null,
-                'description' => $it['description'] ?? null, 'unit' => $it['unit'] ?? null,
-                'quantity' => $it['quantity'] ?? 1, 'rate' => $it['rate'] ?? 0, 'tds_percent' => isset($it['tds_percent']) && $it['tds_percent'] !== '' ? (float) $it['tds_percent'] : null,
                 'amount' => $amount, 'type' => $it['type'] ?? null,
             ]);
         }
         return round($total, 2);
     }
 
-    /** Validate / un-validate (draft ↔ validated). */
+    /** Activate a revision or return to the previously active version. */
     public function setStatus(Request $request, Budget $budget)
     {
         $data = $request->validate(['status' => 'required|in:draft,validated']);
-        $budget->update(['status' => $data['status']]);
-        ActivityLogger::log('budget.' . ($data['status'] === 'validated' ? 'validated' : 'unvalidated'),
-            "Budget {$budget->title} " . ($data['status'] === 'validated' ? 'validated' : 'moved to draft'), $budget);
+
+        $budget = DB::transaction(function () use ($data, $budget) {
+            Subproject::query()->whereKey($budget->subproject_id)->lockForUpdate()->firstOrFail();
+            $budget = Budget::query()->whereKey($budget->id)->lockForUpdate()->firstOrFail();
+
+            if ($budget->status === 'superseded') {
+                throw ValidationException::withMessages([
+                    'status' => 'This budget is historical and cannot be changed. Create a new revision to make changes.',
+                ]);
+            }
+
+            if ($data['status'] === 'validated') {
+                if ($budget->status !== 'validated') {
+                    $items = $budget->items()->get(['wbs_code'])->map(fn ($item) => ['wbs_code' => $item->wbs_code])->all();
+                    $error = $this->validateBudgetEdit($budget, $items);
+                    if ($error) {
+                        throw ValidationException::withMessages(['items' => $error]);
+                    }
+
+                    $previousBudgets = Budget::query()
+                        ->where('subproject_id', $budget->subproject_id)
+                        ->where('status', 'validated')
+                        ->whereKeyNot($budget->id)
+                        ->lockForUpdate()
+                        ->get();
+                    foreach ($previousBudgets as $previous) {
+                        $previous->update(['status' => 'superseded']);
+                        ActivityLogger::log('budget.superseded', "Budget {$previous->title} superseded by {$budget->title}", $previous);
+                    }
+
+                    $budget->update(['status' => 'validated']);
+                    ActivityLogger::log('budget.validated', "Budget {$budget->title} validated and activated", $budget);
+                }
+            } elseif ($budget->status === 'validated') {
+                $budget->update(['status' => 'draft']);
+                ActivityLogger::log('budget.unvalidated', "Budget {$budget->title} moved to draft", $budget);
+
+                $previous = Budget::query()
+                    ->where('subproject_id', $budget->subproject_id)
+                    ->where('status', 'superseded')
+                    ->where('id', '<', $budget->id)
+                    ->orderByDesc('id')
+                    ->lockForUpdate()
+                    ->first();
+                if ($previous) {
+                    $previous->update(['status' => 'validated']);
+                    ActivityLogger::log('budget.reactivated', "Previous budget {$previous->title} reactivated", $previous);
+                }
+            }
+
+            return $budget->fresh();
+        });
+
         return response()->json($budget);
     }
 
     public function update(Request $request, Budget $budget)
     {
+        if ($budget->status !== 'draft') {
+            throw ValidationException::withMessages([
+                'budget' => 'Only draft budgets can be edited. Create a new revision for a validated budget.',
+            ]);
+        }
+
         $data = $request->validate([
             'title' => 'required|string|max:255',
             'notes' => 'nullable|string',
             'items' => 'nullable|array',
             'items.*.budget_head' => 'nullable|string|max:255',
             'items.*.wbs_code' => 'nullable|string|max:100',
-            'items.*.description' => 'nullable|string',
-            'items.*.unit' => 'nullable|string|max:30',
-            'items.*.quantity' => 'nullable|numeric|min:0',
-            'items.*.rate' => 'nullable|numeric|min:0',
             'items.*.amount' => 'nullable|numeric|min:0',
             'items.*.type' => 'nullable|string|max:50',
         ]);
@@ -321,6 +370,8 @@ class BudgetController extends Controller
         // already referenced by a work order / purchase order cannot be removed
         // or renamed (the WOs would no longer match any budget head).
         if (isset($data['items'])) {
+            $this->assertNoDuplicateHeads($data['items']);
+            $this->assertMainWbsCodes((int) $budget->subproject_id, $data['items']);
             $err = $this->validateBudgetEdit($budget, $data['items']);
             if ($err) {
                 return response()->json(['message' => $err], 422);
@@ -338,8 +389,6 @@ class BudgetController extends Controller
                     BudgetItem::create([
                         'budget_id' => $budget->id, 'sr_no' => $i + 1,
                         'budget_head' => $it['budget_head'] ?? null, 'wbs_code' => $it['wbs_code'] ?? null,
-                        'description' => $it['description'] ?? null, 'unit' => $it['unit'] ?? null,
-                        'quantity' => $it['quantity'] ?? 1, 'rate' => $it['rate'] ?? 0, 'tds_percent' => isset($it['tds_percent']) && $it['tds_percent'] !== '' ? (float) $it['tds_percent'] : null,
                         'amount' => $amount, 'type' => $it['type'] ?? null,
                     ]);
                 }
@@ -393,7 +442,7 @@ class BudgetController extends Controller
 
         // Only codes that hang under a CURRENT budget head (any budget of this project+tower) matter
         $budgetCodes = BudgetItem::query()
-            ->whereHas('budget', fn ($q) => $q->where('project_id', $projectId)->where('subproject_id', $subprojectId))
+            ->whereHas('budget', fn ($q) => $q->where('project_id', $projectId)->where('subproject_id', $subprojectId)->where('status', 'validated'))
             ->whereNotNull('wbs_code')->pluck('wbs_code')->map(fn ($c) => WbsMatcher::norm($c))->filter()->all();
         return array_values(array_filter($codes, function ($c) use ($budgetCodes) {
             foreach ($budgetCodes as $b) {
@@ -406,6 +455,10 @@ class BudgetController extends Controller
     /** A budget in use (its WBS heads referenced by a WO/PO) cannot be deleted. */
     public function destroy(Budget $budget)
     {
+        if ($budget->status !== 'draft') {
+            return response()->json(['message' => 'Only draft budgets can be deleted. Validated and historical budgets are retained for audit.'], 422);
+        }
+
         $used = $this->usedWbsCodes($budget->project_id, $budget->subproject_id);
         if (count($used) > 0) {
             return response()->json([
@@ -419,10 +472,7 @@ class BudgetController extends Controller
 
     private function lineAmount(array $it): float
     {
-        if (! empty($it['amount']) && (float) $it['amount'] > 0) {
-            return round((float) $it['amount'], 2);
-        }
-        return round(((float) ($it['quantity'] ?? 1)) * ((float) ($it['rate'] ?? 0)), 2);
+        return round((float) ($it['amount'] ?? 0), 2);
     }
 
     private function num($v): float
@@ -431,6 +481,77 @@ class BudgetController extends Controller
         // handles Indian formatted "28,08,329.00"
         $clean = preg_replace('/[^0-9.\-]/', '', str_replace(',', '', (string) $v));
         return is_numeric($clean) ? (float) $clean : 0.0;
+    }
+
+    private function assertNoDuplicateHeads(array $items): void
+    {
+        $seen = [];
+        foreach ($items as $i => $it) {
+            $head = trim((string) ($it['budget_head'] ?? ''));
+            if ($head === '') {
+                continue;
+            }
+            $key = mb_strtolower($head);
+            if (isset($seen[$key])) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'items' => "Budget head \"{$head}\" is repeated (rows ".($seen[$key] + 1).' and '.($i + 1).'). Each budget head can only appear once.',
+                ]);
+            }
+            $seen[$key] = $i;
+        }
+    }
+
+    private function assertCanCreateRevision(Subproject $tower): void
+    {
+        $draft = Budget::where('subproject_id', $tower->id)->where('status', 'draft')->latest('id')->first();
+        if ($draft) {
+            throw ValidationException::withMessages([
+                'subproject_id' => "Draft budget \"{$draft->title}\" already exists for {$tower->name}. Validate it before creating another revision.",
+            ]);
+        }
+
+        $latest = Budget::where('subproject_id', $tower->id)->latest('id')->first();
+        if ($latest && $latest->status !== 'validated') {
+            throw ValidationException::withMessages([
+                'subproject_id' => "The latest budget \"{$latest->title}\" for {$tower->name} must be validated before creating a new revision.",
+            ]);
+        }
+    }
+
+    /** Budget totals may use only top-level/main WBS codes, never child/BOQ codes. */
+    private function assertMainWbsCodes(int|string $subprojectId, array $items): void
+    {
+        $mainCodes = WbsCode::with('budgetHead:id,label')
+            ->where('subproject_id', $subprojectId)
+            ->whereNotNull('budget_head_id')
+            ->get(['code', 'budget_head_id'])
+            ->keyBy(fn ($wbs) => WbsMatcher::norm($wbs->code));
+
+        foreach (array_values($items) as $i => $it) {
+            $rawCode = trim((string) ($it['wbs_code'] ?? ''));
+            if ($rawCode === '') {
+                continue;
+            }
+            $key = WbsMatcher::norm($rawCode);
+            $wbs = $mainCodes->get($key);
+            if (! $wbs) {
+                throw ValidationException::withMessages([
+                    'items' => 'Row '.($i + 1)." WBS \"{$rawCode}\" is not a main WBS code for this tower.",
+                ]);
+            }
+            $head = trim((string) ($it['budget_head'] ?? ''));
+            $wbsHead = trim((string) ($wbs->budgetHead?->label ?? ''));
+            if ($head === '') {
+                throw ValidationException::withMessages([
+                    'items' => 'Row '.($i + 1)." must include the Budget Head assigned to WBS \"{$rawCode}\" ({$wbsHead}).",
+                ]);
+            }
+            if (mb_strtolower($head) !== mb_strtolower($wbsHead)) {
+                throw ValidationException::withMessages([
+                    'items' => 'Row '.($i + 1)." WBS \"{$rawCode}\" belongs to Budget Head \"{$wbsHead}\", not \"{$head}\".",
+                ]);
+            }
+        }
     }
 
     /** If the subproject has specific budget heads assigned, reject items outside that list. */

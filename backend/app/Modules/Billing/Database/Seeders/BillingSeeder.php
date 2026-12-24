@@ -90,7 +90,7 @@ class BillingSeeder extends Seeder
             $total += $amount;
             BudgetItem::create([
                 'budget_id' => $budget->id, 'sr_no' => $sr, 'budget_head' => $head, 'wbs_code' => $wbs,
-                'description' => $head, 'unit' => null, 'quantity' => 1, 'rate' => $amount, 'amount' => $amount, 'type' => $type,
+                'amount' => $amount, 'type' => $type,
             ]);
         }
         $budget->update(['total_amount' => round($total, 2)]);
@@ -115,7 +115,6 @@ class BillingSeeder extends Seeder
             $n = substr(strrchr($head, '-'), 1);
             BudgetItem::create([
                 'budget_id' => $budget2->id, 'sr_no' => $i, 'budget_head' => $headNames[$n] ?? $head, 'wbs_code' => $head,
-                'description' => $headNames[$n] ?? $head, 'unit' => null, 'quantity' => 1, 'rate' => $amount,
                 'amount' => $amount, 'type' => 'Building',
             ]);
         }

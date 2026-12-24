@@ -19,7 +19,7 @@ import { IcCheckCircle, IcDownload, IcEdit, IcPlus, IcTrash, IcUpload, IcX } fro
 const emptyItem = () => ({ wbs_code: '', description: '', unit: '', quantity: 0, rate: 0, retention_percent: 0, gst_percent: 18 });
 const CAT_TYPES = { material: 'Material', labour: 'Labour', material_labour: 'Material + Labour', service: 'Service' };
 
-export default function PurchaseOrdersPage() {
+export default function PurchaseOrdersPage({ embedded = false, defaultProjectId = '', defaultSubprojectId = '', readOnly = false } = {}) {
   const { user } = useAuth();
   const toast = useToast();
   const options = useOptions();
@@ -61,13 +61,15 @@ export default function PurchaseOrdersPage() {
   const load = useCallback(async () => {
     try {
       const params = new URLSearchParams({ page: String(page) });
+      if (defaultProjectId) params.set('project_id', String(defaultProjectId));
+      if (defaultSubprojectId) params.set('subproject_id', String(defaultSubprojectId));
       if (search) params.set('search', search);
       if (statusFilter) params.set('status', statusFilter);
       const result = await apiGet(`/purchase-orders?${params}`);
       setOrders(result.data || []);
       setMeta(result);
     } catch (e) { toast(errMsg(e), 'err'); }
-  }, [page, search, statusFilter, toast]);
+  }, [page, search, statusFilter, defaultProjectId, defaultSubprojectId, toast]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => { apiGet('/products?active=1').then((r) => setProducts(Array.isArray(r) ? r : (r?.data || []))).catch(() => {}); }, []);
@@ -96,10 +98,12 @@ export default function PurchaseOrdersPage() {
   const openCreate = async () => {
     let formOptions;
     try { formOptions = await loadFormOptions(); } catch (e) { toast(errMsg(e), 'err'); return; }
-    const p0 = formOptions.projects.find((p) => p.is_active !== false) || formOptions.projects[0];
+    const p0 = (defaultProjectId && formOptions.projects.find((p) => String(p.id) === String(defaultProjectId)))
+      || formOptions.projects.find((p) => p.is_active !== false)
+      || formOptions.projects[0];
     setModal({
       mode: 'manual',
-      project_id: p0?.id || '', subproject_id: '', billing_company_id: formOptions.companies[0]?.id || '', vendor_id: formOptions.vendors[0]?.id || '',
+      project_id: p0?.id || '', subproject_id: defaultSubprojectId ? Number(defaultSubprojectId) : '', billing_company_id: formOptions.companies[0]?.id || '', vendor_id: formOptions.vendors[0]?.id || '',
       category: 'material', category_type: 'material', reference_number: '',
       order_date: new Date().toISOString().slice(0, 10), expected_date: '',
       min_billing_limit: 0, billing_cycle: options.billing_cycle?.[0]?.label || 'Monthly',
@@ -193,17 +197,17 @@ export default function PurchaseOrdersPage() {
   const cycleOptions = options.billing_cycle || [];
   const payOptions = options.payment_cycle || [];
 
-  return (
-    <AppShell title="Purchase Orders" crumbs={<><b>Home</b> • Purchase • <b>Purchase Orders</b></>}>
+  const content = (
+    <>
       <div className="page-head">
-        <h1>Purchase Orders</h1>
-        <span className="sub">{isVendor ? 'Your assigned purchase orders' : 'Material, service and works purchase orders keyed to budget WBS codes'}</span>
+        <div>{embedded ? <h3 className="card-title" style={{ margin: 0 }}>Purchase Orders</h3> : <h1>Purchase Orders</h1>}
+        <span className="sub">{readOnly ? 'Combined purchase orders across all towers (read-only). Select a tower to create or edit.' : (isVendor ? 'Your assigned purchase orders' : 'Material, service and works purchase orders keyed to budget WBS codes')}</span></div>
         <div className="actions">
           <input className="input" style={{ width: 220 }} placeholder="Search order no. / vendor…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
           <SearchableSelect className="input" style={{ width: 130 }} value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
             <option value="">All status</option><option value="validated">{isVendor ? 'Approved' : 'Validated'}</option><option value="closed">Closed</option>{!isVendor && <><option value="draft">Draft</option><option value="cancelled">Cancelled</option></>}
           </SearchableSelect>
-          {can('create') && <button className="btn primary" onClick={openCreate}>+ New Purchase Order</button>}
+          {!readOnly && can('create') && <button className="btn primary" onClick={openCreate}>+ New Purchase Order</button>}
         </div>
       </div>
 
@@ -226,9 +230,9 @@ export default function PurchaseOrdersPage() {
                   <td>
                     <div className="action-btn-row">
                       <button className="btn xs icon-action" aria-label="Download purchase order PDF" title="Print / download PDF" onClick={() => window.open(`/purchase-orders/${w.id}?print=1`, '_blank')}><IcDownload /></button>
-                      {!isVendor && can('edit') && <button className="btn xs icon-action" aria-label="Edit purchase order" title="Edit purchase order" onClick={() => openEdit(w)}><IcEdit /></button>}
-                      {!isVendor && can('validate') && w.status === 'draft' && <button className="btn xs green icon-action" aria-label="Validate purchase order" title="Validate purchase order" onClick={() => setStatus(w, 'validated')}><IcCheckCircle /></button>}
-                      {!isVendor && can('delete') && <button className="btn xs danger icon-action" aria-label="Delete purchase order" title="Delete purchase order" onClick={() => del(w)}><IcTrash /></button>}
+                      {!readOnly && !isVendor && can('edit') && <button className="btn xs icon-action" aria-label="Edit purchase order" title="Edit purchase order" onClick={() => openEdit(w)}><IcEdit /></button>}
+                      {!readOnly && !isVendor && can('validate') && w.status === 'draft' && <button className="btn xs green icon-action" aria-label="Validate purchase order" title="Validate purchase order" onClick={() => setStatus(w, 'validated')}><IcCheckCircle /></button>}
+                      {!readOnly && !isVendor && can('delete') && <button className="btn xs danger icon-action" aria-label="Delete purchase order" title="Delete purchase order" onClick={() => del(w)}><IcTrash /></button>}
                     </div>
                   </td>
                 </tr>
@@ -251,14 +255,14 @@ export default function PurchaseOrdersPage() {
               <div className="form-grid">
                 <div className="field">
                   <label>Project *</label>
-                  <SearchableSelect className="input" value={modal.project_id} onChange={(e) => setModal({ ...modal, project_id: e.target.value, subproject_id: '' })}>
+                  <SearchableSelect className="input" disabled={!!modal.id || !!defaultProjectId} value={modal.project_id} onChange={(e) => setModal({ ...modal, project_id: e.target.value, subproject_id: '' })}>
                     <option value="">— Select —</option>
                     {projects.map((p) => <option key={p.id} value={p.id}>{p.name}{p.is_active === false ? ' (inactive)' : ''}</option>)}
                   </SearchableSelect>
                 </div>
                 <div className="field">
                   <label>Tower / Subproject *</label>
-                  <SearchableSelect className="input" value={modal.subproject_id} onChange={(e) => setModal({ ...modal, subproject_id: e.target.value })} disabled={!modal.project_id}>
+                  <SearchableSelect className="input" disabled={!modal.project_id || !!modal.id || !!defaultSubprojectId} value={modal.subproject_id} onChange={(e) => setModal({ ...modal, subproject_id: e.target.value })}>
                     <option value="">— Select —</option>
                     {subs.map((s) => <option key={s.id} value={s.id}>{s.name}{s.code ? ` (${s.code})` : ''}</option>)}
                   </SearchableSelect>
@@ -363,6 +367,8 @@ export default function PurchaseOrdersPage() {
           </div>
         </div>
       )}
-    </AppShell>
+    </>
   );
+
+  return embedded ? content : <AppShell title="Purchase Orders" crumbs={<><b>Home</b> • Purchase • <b>Purchase Orders</b></>}>{content}</AppShell>;
 }

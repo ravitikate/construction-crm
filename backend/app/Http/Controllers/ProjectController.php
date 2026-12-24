@@ -8,6 +8,9 @@ use App\Models\Subproject;
 use App\Support\ModuleHooks;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class ProjectController extends Controller
 {
@@ -53,14 +56,21 @@ class ProjectController extends Controller
             'short_code' => 'required|string|max:50|unique:projects,short_code',
             'location' => 'nullable|string|max:255',
             'location_id' => \App\Support\ModuleRegistry::enabled('settings') ? 'nullable|exists:master_options,id' : 'nullable|integer',
-            'building_type_id' => \App\Support\ModuleRegistry::enabled('settings') ? 'nullable|exists:master_options,id' : 'nullable|integer',
-            'construction_type_id' => \App\Support\ModuleRegistry::enabled('settings') ? 'nullable|exists:master_options,id' : 'nullable|integer',
-            'budget_head_ids' => 'nullable|array',
-            'budget_head_ids.*' => 'integer',
+            'building_type_id' => \App\Support\ModuleRegistry::enabled('settings')
+                ? ['required', Rule::exists('master_options', 'id')->where('type', 'building_type')]
+                : 'required|integer',
+            'construction_type_id' => \App\Support\ModuleRegistry::enabled('settings')
+                ? ['required', Rule::exists('master_options', 'id')->where('type', 'construction_type')]
+                : 'required|integer',
+            'budget_head_ids' => 'required|array|min:1',
+            'budget_head_ids.*' => \App\Support\ModuleRegistry::enabled('settings')
+                ? ['integer', Rule::exists('master_options', 'id')->where('type', 'budget_head')]
+                : 'integer',
             'client_id' => 'nullable|exists:clients,id',
             'description' => 'nullable|string',
         ]);
         $headIds = collect($data['budget_head_ids'] ?? [])->map(fn ($id) => (int) $id)->filter()->unique()->values()->all();
+        $this->assertHeadsMatchBuildingType((int) $data['building_type_id'], $headIds);
         unset($data['budget_head_ids']);
         $project = DB::transaction(function () use ($data, $headIds) {
             $project = Project::create($data);
@@ -99,6 +109,10 @@ class ProjectController extends Controller
             'subprojects' => fn ($q) => $q->orderBy('name'),
             'subprojects.members:id,name,email,user_type',
         ]);
+        $project->setAttribute(
+            'budget_head_ids',
+            DB::table('project_budget_heads')->where('project_id', $project->id)->pluck('budget_head_id')->map(fn ($id) => (int) $id)->values()->all()
+        );
 
         $payload = [
             'project' => $project,
@@ -128,10 +142,16 @@ class ProjectController extends Controller
             'short_code' => 'required|string|max:50|unique:projects,short_code,'.$project->id,
             'location' => 'nullable|string|max:255',
             'location_id' => \App\Support\ModuleRegistry::enabled('settings') ? 'nullable|exists:master_options,id' : 'nullable|integer',
-            'building_type_id' => \App\Support\ModuleRegistry::enabled('settings') ? 'nullable|exists:master_options,id' : 'nullable|integer',
-            'construction_type_id' => \App\Support\ModuleRegistry::enabled('settings') ? 'nullable|exists:master_options,id' : 'nullable|integer',
-            'budget_head_ids' => 'nullable|array',
-            'budget_head_ids.*' => 'integer',
+            'building_type_id' => \App\Support\ModuleRegistry::enabled('settings')
+                ? ['sometimes', 'required', Rule::exists('master_options', 'id')->where('type', 'building_type')]
+                : 'sometimes|required|integer',
+            'construction_type_id' => \App\Support\ModuleRegistry::enabled('settings')
+                ? ['sometimes', 'required', Rule::exists('master_options', 'id')->where('type', 'construction_type')]
+                : 'sometimes|required|integer',
+            'budget_head_ids' => 'sometimes|required|array|min:1',
+            'budget_head_ids.*' => \App\Support\ModuleRegistry::enabled('settings')
+                ? ['integer', Rule::exists('master_options', 'id')->where('type', 'budget_head')]
+                : 'integer',
             'client_id' => 'nullable|exists:clients,id',
             'description' => 'nullable|string',
             'status' => 'nullable|in:active,on_hold,closed',
@@ -139,6 +159,10 @@ class ProjectController extends Controller
         ]);
         $hasHeads = array_key_exists('budget_head_ids', $data);
         $headIds = collect($data['budget_head_ids'] ?? [])->map(fn ($id) => (int) $id)->filter()->unique()->values()->all();
+        $effectiveBtId = isset($data['building_type_id']) ? (int) $data['building_type_id'] : ($project->building_type_id ? (int) $project->building_type_id : null);
+        if ($hasHeads && $effectiveBtId) {
+            $this->assertHeadsMatchBuildingType($effectiveBtId, $headIds);
+        }
         unset($data['budget_head_ids']);
         DB::transaction(function () use ($project, $data, $hasHeads, $headIds) {
             $project->update($data);
@@ -207,5 +231,29 @@ class ProjectController extends Controller
             'updated_at' => $now,
         ], $headIds);
         DB::table('project_budget_heads')->insert($rows);
+    }
+
+    private function assertHeadsMatchBuildingType(?int $buildingTypeId, array $headIds): void
+    {
+        if (! $buildingTypeId || empty($headIds) || ! Schema::hasTable('building_type_heads')) {
+            return;
+        }
+        $mappedIds = DB::table('building_type_heads')
+            ->where('building_type_id', $buildingTypeId)
+            ->pluck('budget_head_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+        if (empty($mappedIds)) {
+            return;
+        }
+        $invalidIds = array_values(array_diff($headIds, $mappedIds));
+        if (empty($invalidIds)) {
+            return;
+        }
+        $btLabel = DB::table('master_options')->where('id', $buildingTypeId)->value('label') ?: "building type #{$buildingTypeId}";
+        $invalidLabels = DB::table('master_options')->whereIn('id', $invalidIds)->pluck('label')->implode(', ');
+        throw ValidationException::withMessages([
+            'budget_head_ids' => "Only budget heads mapped to {$btLabel} can be assigned. Invalid: {$invalidLabels}.",
+        ]);
     }
 }

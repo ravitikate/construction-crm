@@ -12,6 +12,7 @@ use App\Support\WbsMatcher;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -62,8 +63,25 @@ class WbsController extends Controller
     public function store(Request $request)
     {
         $tower = $this->tower($request);
-        $row = WbsCode::create(['subproject_id' => $tower->id] + $this->validated($request, $this->codes($tower)));
+        $row = WbsCode::create(['subproject_id' => $tower->id] + $this->validated($request, $this->codes($tower), $tower));
         ActivityLogger::log('wbs.created', "WBS {$row->code} added to {$tower->name}", $row);
+
+        return response()->json($row, 201);
+    }
+
+    /** POST /settings/wbs/main — budget creators may add a main code, not child WBS codes. */
+    public function storeMain(Request $request)
+    {
+        $tower = $this->tower($request);
+        $data = $this->validated($request, $this->codes($tower), $tower);
+        if (empty($data['budget_head_id'])) {
+            throw ValidationException::withMessages([
+                'code' => 'Budget creation can add only a main WBS code assigned to a budget head.',
+            ]);
+        }
+
+        $row = WbsCode::create(['subproject_id' => $tower->id] + $data);
+        ActivityLogger::log('wbs.created', "Main WBS {$row->code} added to {$tower->name}", $row);
 
         return response()->json($row, 201);
     }
@@ -74,7 +92,7 @@ class WbsController extends Controller
         $tower = $wbsCode->subproject;
         $codes = $this->codes($tower);
         $branch = $this->branch($wbsCode, $codes);
-        $data = $this->validated($request, $codes->diffKeys($branch));
+        $data = $this->validated($request, $codes->diffKeys($branch), $tower, $wbsCode->budget_head_id);
 
         $oldKey = WbsMatcher::norm($wbsCode->code);
         $newKey = WbsMatcher::norm($data['code']);
@@ -134,6 +152,70 @@ class WbsController extends Controller
         return response()->json(['added' => count($new)]);
     }
 
+    /** PUT /settings/wbs/budget-heads { subproject_id, budget_head_ids[], building_type_id? } — assign budget heads to a tower from Heads & WBS */
+    public function syncBudgetHeads(Request $request)
+    {
+        $data = $request->validate([
+            'subproject_id' => 'required|exists:subprojects,id',
+            'budget_head_ids' => 'required|array|min:1',
+            'budget_head_ids.*' => ['integer', Rule::exists('master_options', 'id')->where('type', 'budget_head')],
+            'building_type_id' => ['nullable', Rule::exists('master_options', 'id')->where('type', 'building_type')],
+        ]);
+
+        $tower = Subproject::with('project:id,name,building_type_id')->findOrFail($data['subproject_id']);
+        $headIds = collect($data['budget_head_ids'])->map(fn ($id) => (int) $id)->unique()->values()->all();
+
+        $existingProjectBtId = $tower->project?->building_type_id ? (int) $tower->project->building_type_id : null;
+        $existingTowerBtId = $tower->building_type_id ? (int) $tower->building_type_id : null;
+        $requestedBtId = isset($data['building_type_id']) && $data['building_type_id'] ? (int) $data['building_type_id'] : null;
+
+        $effectiveBtId = $existingProjectBtId ?: $existingTowerBtId ?: $requestedBtId;
+        if ($effectiveBtId && Schema::hasTable('building_type_heads')) {
+            $mappedIds = DB::table('building_type_heads')
+                ->where('building_type_id', $effectiveBtId)
+                ->pluck('budget_head_id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+            if (! empty($mappedIds)) {
+                $invalidIds = array_values(array_diff($headIds, $mappedIds));
+                if (! empty($invalidIds)) {
+                    $btLabel = DB::table('master_options')->where('id', $effectiveBtId)->value('label') ?: "building type #{$effectiveBtId}";
+                    $invalidLabels = DB::table('master_options')->whereIn('id', $invalidIds)->pluck('label')->implode(', ');
+                    throw ValidationException::withMessages([
+                        'budget_head_ids' => "Only budget heads mapped to {$btLabel} can be assigned. Not mapped: {$invalidLabels}. Update Building Type Heads first if needed.",
+                    ]);
+                }
+            }
+        }
+
+        DB::transaction(function () use ($tower, $headIds, $effectiveBtId, $existingProjectBtId, $existingTowerBtId) {
+            if ($effectiveBtId && ! $existingProjectBtId && $tower->project) {
+                $tower->project->update(['building_type_id' => $effectiveBtId]);
+            }
+            if ($effectiveBtId && ! $existingTowerBtId) {
+                $tower->update(['building_type_id' => $effectiveBtId]);
+            }
+
+            DB::table('subproject_budget_heads')->where('subproject_id', $tower->id)->delete();
+            $now = now();
+            $rows = array_map(fn ($id) => [
+                'subproject_id' => $tower->id,
+                'budget_head_id' => $id,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ], $headIds);
+            DB::table('subproject_budget_heads')->insert($rows);
+        });
+
+        ActivityLogger::log('subproject.updated', count($headIds)." budget head(s) assigned to {$tower->name}", $tower);
+
+        return response()->json([
+            'subproject_id' => (int) $tower->id,
+            'building_type_id' => $effectiveBtId,
+            'budget_head_ids' => $headIds,
+        ]);
+    }
+
     private function tower(Request $request): Subproject
     {
         $data = $request->validate(['subproject_id' => 'nullable|exists:subprojects,id']);
@@ -159,9 +241,10 @@ class WbsController extends Controller
 
     /**
      * A new or changed code must be free in the tower. Below an existing code it
-     * needs a description; anywhere else it is top-level and needs a budget head.
+     * needs a description; anywhere else it is top-level and needs a budget head
+     * that is assigned to the tower (or its project).
      */
-    private function validated(Request $request, Collection $others): array
+    private function validated(Request $request, Collection $others, Subproject $tower, ?int $existingHeadId = null): array
     {
         $data = $request->validate([
             'code' => 'required|string|max:100',
@@ -189,7 +272,70 @@ class WbsController extends Controller
             throw ValidationException::withMessages(['budget_head_id' => "Choose the budget head for {$code}."]);
         }
 
-        return ['code' => $code, 'budget_head_id' => $data['budget_head_id'], 'description' => null, 'tds_percent' => array_key_exists('tds_percent', $data) ? $data['tds_percent'] : null];
+        if ($existingHeadId === null || (int) $data['budget_head_id'] !== (int) $existingHeadId) {
+            $allowedHeadIds = $this->allowedHeadIds($tower);
+            if (empty($allowedHeadIds)) {
+                throw ValidationException::withMessages([
+                    'budget_head_id' => "No budget heads are assigned to {$tower->name} yet. Assign at least one budget head under Projects & Towers first.",
+                ]);
+            }
+            if (! in_array((int) $data['budget_head_id'], $allowedHeadIds, true)) {
+                throw ValidationException::withMessages([
+                    'budget_head_id' => "This budget head is not assigned to {$tower->name}. Assign it under Projects & Towers first.",
+                ]);
+            }
+
+            $existingSameHead = $others->first(
+                fn ($row) => $row->budget_head_id !== null
+                    && (int) $row->budget_head_id === (int) $data['budget_head_id']
+                    && ! collect(WbsMatcher::ancestors($row->code))->first(fn ($key) => $others->has($key))
+            );
+            if ($existingSameHead) {
+                $headLabel = $existingSameHead->budgetHead?->label ?: 'This budget head';
+                throw ValidationException::withMessages([
+                    'budget_head_id' => "{$headLabel} already has a top-level WBS code ({$existingSameHead->code}) for {$tower->name}. Add sub-codes under {$existingSameHead->code} using + instead.",
+                ]);
+            }
+        }
+
+        $description = isset($data['description']) && trim((string) $data['description']) !== ''
+            ? trim((string) $data['description'])
+            : null;
+
+        return [
+            'code' => $code,
+            'budget_head_id' => $data['budget_head_id'],
+            'description' => $description,
+            'tds_percent' => array_key_exists('tds_percent', $data) ? $data['tds_percent'] : null,
+        ];
+    }
+
+    /** Budget heads assigned to the tower (falling back to project-level heads if none are set on the tower). */
+    private function allowedHeadIds(Subproject $tower): array
+    {
+        if (Schema::hasTable('subproject_budget_heads')) {
+            $ids = DB::table('subproject_budget_heads')
+                ->where('subproject_id', $tower->id)
+                ->pluck('budget_head_id')
+                ->map(fn ($id) => (int) $id)
+                ->unique()
+                ->values()
+                ->all();
+            if (! empty($ids)) {
+                return $ids;
+            }
+        }
+        if (Schema::hasTable('project_budget_heads')) {
+            return DB::table('project_budget_heads')
+                ->where('project_id', $tower->project_id)
+                ->pluck('budget_head_id')
+                ->map(fn ($id) => (int) $id)
+                ->unique()
+                ->values()
+                ->all();
+        }
+
+        return [];
     }
 
     /** Lines of the tower that carry a WBS code, per source: Budget → [[wbs_code, budget_head, description], …] */

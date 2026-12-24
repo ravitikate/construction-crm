@@ -7,9 +7,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class BudgetItem extends Model
 {
-    protected $fillable = ['budget_id', 'sr_no', 'budget_head', 'budget_head_id', 'wbs_code', 'wbs_code_id', 'description', 'unit', 'quantity', 'rate', 'tds_percent', 'amount', 'type'];
-
-    protected $casts = ['tds_percent' => 'float'];
+    protected $fillable = ['budget_id', 'sr_no', 'budget_head', 'budget_head_id', 'wbs_code', 'wbs_code_id', 'amount', 'type'];
 
     public function budget(): BelongsTo
     {

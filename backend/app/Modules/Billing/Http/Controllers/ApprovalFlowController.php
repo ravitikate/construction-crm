@@ -45,14 +45,16 @@ class ApprovalFlowController extends Controller
         ];
         if ($approvalRequired) {
             $rules['levels'] = 'required|array|min:1';
-            $rules['levels.*.user_id'] = 'required|exists:users,id';
+            $rules['levels.*.user_id'] = 'required|exists:users,id|distinct';
             $rules['levels.*.designation'] = 'nullable|string|max:100';
             $rules['levels.*.time_limit'] = 'required|integer|min:1';
             $rules['levels.*.time_unit'] = 'required|in:hours,days';
         } else {
             $rules['levels'] = 'nullable|array';
         }
-        $data = $request->validate($rules);
+        $data = $request->validate($rules, [
+            'levels.*.user_id.distinct' => 'The same person cannot be assigned to multiple approval levels.',
+        ]);
 
         return DB::transaction(function () use ($data, $approvalRequired) {
             $flow = ApprovalFlow::updateOrCreate(

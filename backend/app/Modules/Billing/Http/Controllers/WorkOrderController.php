@@ -574,7 +574,7 @@ class WorkOrderController extends Controller
     private function budgetWbsCodes(int|string $projectId, int|string $subprojectId): array
     {
         return BudgetItem::query()
-            ->whereHas('budget', fn ($q) => $q->where('project_id', $projectId)->where('subproject_id', $subprojectId))
+            ->whereHas('budget', fn ($q) => $q->where('project_id', $projectId)->where('subproject_id', $subprojectId)->where('status', 'validated'))
             ->whereNotNull('wbs_code')
             ->pluck('wbs_code')
             ->all();
@@ -602,7 +602,7 @@ class WorkOrderController extends Controller
         $scope = fn ($query) => $query->where('project_id', $projectId)
             ->where('subproject_id', $subprojectId);
         $budgetItems = BudgetItem::query()
-            ->whereHas('budget', $scope)
+            ->whereHas('budget', fn ($query) => $scope($query)->where('status', 'validated'))
             ->whereNotNull('wbs_code')
             ->get(['wbs_code', 'amount'])
             ->toArray();

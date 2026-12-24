@@ -29,23 +29,32 @@ export default function ProjectsPage() {
   const [members, setMembers] = useState([]);
   const [selected, setSelected] = useState(null);
   const [pModal, setPModal] = useState(null); // null | {} | project
+  const [pErrors, setPErrors] = useState({});
   const [sModal, setSModal] = useState(null); // null | {} | subproject
+  const [sErrors, setSErrors] = useState({});
   const [btHeads, setBtHeads] = useState({}); // building_type_id -> [budget_head_id]
+  const [btMapModal, setBtMapModal] = useState(null); // null | { buildingTypeId, buildingTypeLabel, headIds, search, error, target }
   const [setupModal, setSetupModal] = useState(null); // post-tower-create: members + approval sequence
+  const [setupError, setSetupError] = useState('');
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState('');
   const [showInactive, setShowInactive] = useState(false);
   const [codeOptions, setCodeOptions] = useState([]); // tower code suggest list for the subproject form
   const [codeOpen, setCodeOpen] = useState(false);
   const [memberDropdownOpen, setMemberDropdownOpen] = useState(false);
+  const [pHeadDropdownOpen, setPHeadDropdownOpen] = useState(false);
   const [headDropdownOpen, setHeadDropdownOpen] = useState(false);
+  const [setupMemberDropdownOpen, setSetupMemberDropdownOpen] = useState(false);
   const codeRef = useRef(null);
   const memberRef = useRef(null);
+  const pHeadRef = useRef(null);
   const headRef = useRef(null);
+  const setupMemberRef = useRef(null);
   const options = useOptions();
 
   const can = (a) => hasPerm(user, 'projects', a);
   const canSub = (a) => hasPerm(user, 'subprojects', a);
+  const canMapBtHeads = hasPerm(user, 'masters', 'manage') || hasPerm(user, 'permissions', 'manage');
   const projectDetailsAllowed = user?.user_type !== 'vendor' && can('view');
   const subprojectDetailsAllowed = user?.user_type !== 'vendor' && canSub('view');
   const projectDetailsUnavailableMessage = user?.user_type === 'vendor'
@@ -81,7 +90,9 @@ export default function ProjectsPage() {
     const h = (ev) => {
       if (codeRef.current && !codeRef.current.contains(ev.target)) setCodeOpen(false);
       if (memberRef.current && !memberRef.current.contains(ev.target)) setMemberDropdownOpen(false);
+      if (pHeadRef.current && !pHeadRef.current.contains(ev.target)) setPHeadDropdownOpen(false);
       if (headRef.current && !headRef.current.contains(ev.target)) setHeadDropdownOpen(false);
+      if (setupMemberRef.current && !setupMemberRef.current.contains(ev.target)) setSetupMemberDropdownOpen(false);
     };
     document.addEventListener('mousedown', h);
     return () => document.removeEventListener('mousedown', h);
@@ -116,14 +127,18 @@ export default function ProjectsPage() {
       setClients(clientOptions);
       let mapping = btHeads;
       try { mapping = (await apiGet('/settings/building-type-heads')) || {}; setBtHeads(mapping); } catch { /* settings module may be off */ }
+      setPErrors({});
+      setPHeadDropdownOpen(false);
       setPModal(project ? {
         ...project,
         building_type_id: project.building_type_id || '',
         construction_type_id: project.construction_type_id || '',
         budget_head_ids: (project.budget_head_ids || []).map(Number),
+        head_search: '',
       } : {
         name: '', short_code: '', location: '', location_id: '',
         building_type_id: '', construction_type_id: '', budget_head_ids: [],
+        head_search: '',
         client_id: clientOptions[0]?.id || '',
       });
     } catch (e) { toast(errMsg(e), 'err'); }
@@ -133,31 +148,167 @@ export default function ProjectsPage() {
     try {
       const result = await apiGet('/users?page=1&per_page=100');
       setMembers(result.data || []);
-      try { setBtHeads((await apiGet('/settings/building-type-heads')) || {}); } catch {}
+      let mapping = btHeads;
+      try { mapping = (await apiGet('/settings/building-type-heads')) || {}; setBtHeads(mapping); } catch {}
       setMemberDropdownOpen(false);
       setHeadDropdownOpen(false);
-      setSModal({ project_id: selected.id, name: '', code: selected.short_code || '', location: selected.location || '', building_type_id: '', construction_type_id: '', budget_head_ids: [], head_search: '', member_ids: [], member_search: '', copy_to_subproject_ids: [] });
+      setSErrors({});
+      const projBtId = selected?.building_type_id || '';
+      const projCtId = selected?.construction_type_id || '';
+      const projHeads = (selected?.budget_head_ids || []).map(Number).filter(Boolean);
+      const mappedHeads = projHeads.length > 0
+        ? projHeads
+        : (projBtId ? (mapping[projBtId] || mapping[Number(projBtId)] || []).map(Number) : []);
+      setSModal({ project_id: selected.id, name: '', code: selected.short_code || '', location: selected.location || '', building_type_id: projBtId, construction_type_id: projCtId, budget_head_ids: mappedHeads, head_search: '', copy_budget_heads_to_subproject_ids: [], member_ids: [], member_search: '', copy_to_subproject_ids: [] });
     } catch (e) { toast(errMsg(e), 'err'); }
   };
 
-  const saveProject = async () => {
+  const clearPError = (...fields) => {
+    setPErrors((prev) => {
+      if (!fields.some((f) => prev[f])) return prev;
+      const next = { ...prev };
+      fields.forEach((f) => delete next[f]);
+      return next;
+    });
+  };
+
+  const openBtMapModal = (buildingTypeId, target = 'project') => {
+    const btId = Number(buildingTypeId);
+    if (!btId) return;
+    const btLabel = (options.building_type || []).find((o) => Number(o.id) === btId)?.label || 'Building type';
+    const currentMapped = (btHeads[btId] || btHeads[String(btId)] || []).map(Number).filter(Boolean);
+    setPHeadDropdownOpen(false);
+    setHeadDropdownOpen(false);
+    setBtMapModal({
+      buildingTypeId: btId,
+      buildingTypeLabel: btLabel,
+      headIds: currentMapped,
+      search: '',
+      error: '',
+      target,
+    });
+  };
+
+  const saveBtMap = async () => {
+    if (!btMapModal || busy) return;
+    if (btMapModal.headIds.length === 0) {
+      setBtMapModal((prev) => (prev ? { ...prev, error: 'Select at least one budget head.' } : prev));
+      return;
+    }
     setBusy(true);
     try {
-      if (pModal.id) await apiPut(`/projects/${pModal.id}`, pModal);
-      else await apiPost('/projects', pModal);
+      const res = await apiPut(`/settings/building-type-heads/${btMapModal.buildingTypeId}`, {
+        budget_head_ids: btMapModal.headIds,
+      });
+      const savedIds = (res.budget_head_ids || btMapModal.headIds).map(Number);
+      setBtHeads((prev) => ({ ...prev, [btMapModal.buildingTypeId]: savedIds }));
+      if (btMapModal.target === 'project') {
+        setPModal((prev) => (prev ? { ...prev, budget_head_ids: savedIds } : prev));
+        clearPError('budget_head_ids');
+      } else {
+        setSModal((prev) => (prev ? { ...prev, budget_head_ids: savedIds } : prev));
+        clearSError('budget_head_ids');
+      }
+      toast(`Budget heads assigned to ${btMapModal.buildingTypeLabel}`);
+      setBtMapModal(null);
+    } catch (e) {
+      const msg = errMsg(e);
+      setBtMapModal((prev) => (prev ? { ...prev, error: msg } : prev));
+      toast(msg, 'err');
+    } finally { setBusy(false); }
+  };
+
+  const closeProjectModal = () => {
+    setPModal(null);
+    setPErrors({});
+    setPHeadDropdownOpen(false);
+  };
+
+  const saveProject = async () => {
+    const cleanHeadIds = [...new Set((pModal.budget_head_ids || []).map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+    const nextErrors = {};
+    if (!String(pModal.name || '').trim()) nextErrors.name = 'Project name is required.';
+    if (!String(pModal.short_code || '').trim()) nextErrors.short_code = 'Short code is required.';
+    if (!pModal.building_type_id) nextErrors.building_type_id = 'Building type is required.';
+    if (!pModal.construction_type_id) nextErrors.construction_type_id = 'Construction type is required.';
+    if (cleanHeadIds.length === 0) nextErrors.budget_head_ids = 'Select at least one budget head.';
+    if (Object.keys(nextErrors).length > 0) {
+      setPErrors(nextErrors);
+      toast(Object.values(nextErrors)[0], 'err');
+      return;
+    }
+    setPErrors({});
+    setBusy(true);
+    try {
+      const payload = {
+        ...pModal,
+        building_type_id: Number(pModal.building_type_id),
+        construction_type_id: Number(pModal.construction_type_id),
+        budget_head_ids: cleanHeadIds,
+      };
+      delete payload.head_search;
+      if (pModal.id) await apiPut(`/projects/${pModal.id}`, payload);
+      else await apiPost('/projects', payload);
       toast(pModal.id ? 'Project updated' : 'Project created');
-      setPModal(null); await load();
-      if (selected?.id === pModal.id) setSelected({ ...selected, ...pModal });
-    } catch (e) { toast(errMsg(e), 'err'); } finally { setBusy(false); }
+      closeProjectModal(); await load();
+      if (selected?.id === pModal.id) setSelected({ ...selected, ...payload });
+    } catch (e) {
+      if (e?.errors && typeof e.errors === 'object') {
+        const apiErrors = {};
+        Object.entries(e.errors).forEach(([field, messages]) => {
+          const key = field.split('.')[0];
+          const msg = Array.isArray(messages) ? messages[0] : messages;
+          if (msg && !apiErrors[key]) apiErrors[key] = String(msg);
+        });
+        setPErrors(apiErrors);
+      }
+      toast(errMsg(e), 'err');
+    } finally { setBusy(false); }
+  };
+
+  const clearSError = (...fields) => {
+    setSErrors((prev) => {
+      if (!fields.some((f) => prev[f])) return prev;
+      const next = { ...prev };
+      fields.forEach((f) => delete next[f]);
+      return next;
+    });
+  };
+
+  const closeSubModal = () => {
+    setSModal(null);
+    setSErrors({});
+    setCodeOpen(false);
+    setMemberDropdownOpen(false);
+    setHeadDropdownOpen(false);
+  };
+
+  const closeSetupModal = () => {
+    setSetupModal(null);
+    setSetupError('');
+    setSetupMemberDropdownOpen(false);
   };
 
   const saveSub = async () => {
-    if (!sModal.name?.trim()) { toast('Enter a tower / subproject name.', 'err'); return; }
+    const cleanHeadIds = [...new Set((sModal.budget_head_ids || []).map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+    const effectiveBtId = selected?.building_type_id || sModal.building_type_id;
+    const effectiveCtId = selected?.construction_type_id || sModal.construction_type_id;
+    const nextErrors = {};
+    if (!String(sModal.name || '').trim()) nextErrors.name = 'Tower / subproject name is required.';
+    if (!effectiveBtId) nextErrors.building_type_id = 'Building type is required.';
+    if (!effectiveCtId) nextErrors.construction_type_id = 'Construction type is required.';
+    if (cleanHeadIds.length === 0) nextErrors.budget_head_ids = 'Select at least one budget head.';
+    if (Object.keys(nextErrors).length > 0) {
+      setSErrors(nextErrors);
+      toast(Object.values(nextErrors)[0], 'err');
+      return;
+    }
     const projectId = Number(sModal.project_id || selected?.id);
     if (!Number.isInteger(projectId) || projectId <= 0) {
       toast('Select a project first.', 'err');
       return;
     }
+    setSErrors({});
     setBusy(true);
     try {
       const payload = {
@@ -165,9 +316,10 @@ export default function ProjectsPage() {
         name: sModal.name.trim(),
         code: sModal.code?.trim() || null,
         location: sModal.location?.trim() || null,
-        building_type_id: sModal.building_type_id ? Number(sModal.building_type_id) : null,
-        construction_type_id: sModal.construction_type_id ? Number(sModal.construction_type_id) : null,
-        budget_head_ids: [...new Set((sModal.budget_head_ids || []).map(Number).filter((id) => Number.isInteger(id) && id > 0))],
+        building_type_id: Number(effectiveBtId),
+        construction_type_id: Number(effectiveCtId),
+        budget_head_ids: cleanHeadIds,
+        copy_budget_heads_to_subproject_ids: [...new Set((sModal.copy_budget_heads_to_subproject_ids || []).map(Number).filter((id) => Number.isInteger(id) && id > 0))],
         member_ids: [...new Set((sModal.member_ids || []).map(Number).filter((id) => Number.isInteger(id) && id > 0))],
         copy_to_subproject_ids: [...new Set((sModal.copy_to_subproject_ids || []).map(Number).filter((id) => Number.isInteger(id) && id > 0))],
       };
@@ -185,16 +337,30 @@ export default function ProjectsPage() {
       toast(wasCreate ? 'Tower created' : 'Tower updated');
       const targetPage = wasCreate ? 1 : subPage;
       if (wasCreate) setSubPage(1);
-      setSModal(null); setMemberDropdownOpen(false); await loadSubs(selected.id, targetPage);
+      closeSubModal(); await loadSubs(selected.id, targetPage);
       if (wasCreate && savedSub?.id) {
+        setSetupMemberDropdownOpen(false);
+        setSetupError('');
         setSetupModal({
           subproject: savedSub,
           member_ids: (savedSub.members || []).map((m) => Number(m.id)),
+          member_search: '',
           approval_required: true,
           levels: [{ user_id: '', designation: '', time_limit: 1, time_unit: 'days' }],
         });
       }
-    } catch (e) { toast(errMsg(e), 'err'); } finally { setBusy(false); }
+    } catch (e) {
+      if (e?.errors && typeof e.errors === 'object') {
+        const apiErrors = {};
+        Object.entries(e.errors).forEach(([field, messages]) => {
+          const key = field.split('.')[0];
+          const msg = Array.isArray(messages) ? messages[0] : messages;
+          if (msg && !apiErrors[key]) apiErrors[key] = String(msg);
+        });
+        setSErrors(apiErrors);
+      }
+      toast(errMsg(e), 'err');
+    } finally { setBusy(false); }
   };
 
   /** Deactivate / reactivate — the safe alternative to delete (item 5). */
@@ -234,32 +400,74 @@ export default function ProjectsPage() {
   const memberSearch = String(sModal?.member_search || '').trim().toLowerCase();
   const filteredMembers = assignableMembers.filter((member) => String(member.name || '').toLowerCase().includes(memberSearch));
   const selectedMembers = assignableMembers.filter((member) => selectedMemberIds.includes(Number(member.id)));
+  const setupSelectedMemberIds = [...new Set((setupModal?.member_ids || []).map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+  const setupAssignableMembers = members.filter((member) =>
+    ['employee', 'admin'].includes(member.user_type) || setupSelectedMemberIds.includes(Number(member.id)));
+  const setupMemberSearch = String(setupModal?.member_search || '').trim().toLowerCase();
+  const setupFilteredMembers = setupAssignableMembers.filter((member) => String(member.name || '').toLowerCase().includes(setupMemberSearch));
+  const setupSelectedMembers = setupAssignableMembers.filter((member) => setupSelectedMemberIds.includes(Number(member.id)));
+  const toggleSetupMember = (memberId, checked) => {
+    const selectedIds = new Set(setupSelectedMemberIds);
+    if (checked) selectedIds.add(Number(memberId));
+    else selectedIds.delete(Number(memberId));
+    const nextIds = [...selectedIds];
+    setSetupModal((prev) => ({
+      ...prev,
+      member_ids: nextIds,
+      levels: (prev.levels || []).map((lvl) => (
+        lvl.user_id && !selectedIds.has(Number(lvl.user_id)) ? { ...lvl, user_id: '' } : lvl
+      )),
+    }));
+    setSetupError('');
+  };
   const saveSetup = async () => {
     if (!setupModal?.subproject?.id) return;
+    setSetupError('');
+    const sub = setupModal.subproject;
+    if (hasPerm(user, 'approval_flows', 'manage') && setupModal.approval_required) {
+      const validLevels = (setupModal.levels || []).filter(
+        (l) => l.user_id && setupSelectedMemberIds.includes(Number(l.user_id)),
+      );
+      if (validLevels.length === 0) {
+        const msg = setupSelectedMembers.length === 0
+          ? 'Select at least one tower member above, or choose "Approval not required (skip)".'
+          : 'Add at least one approver or choose "Approval not required (skip)".';
+        setSetupError(msg);
+        toast(msg, 'err');
+        return;
+      }
+      const seenUserIds = new Set();
+      for (const l of validLevels) {
+        const uid = Number(l.user_id);
+        if (seenUserIds.has(uid)) {
+          const msg = 'The same person cannot be assigned to multiple approval levels.';
+          setSetupError(msg);
+          toast(msg, 'err');
+          return;
+        }
+        seenUserIds.add(uid);
+      }
+    }
     setBusy(true);
     try {
-      const sub = setupModal.subproject;
       await apiPut(`/subprojects/${sub.id}`, {
         name: sub.name,
         code: sub.code || null,
         location: sub.location || null,
-        member_ids: [...new Set((setupModal.member_ids || []).map(Number).filter((id) => Number.isInteger(id) && id > 0))],
+        member_ids: setupSelectedMemberIds,
       });
       if (hasPerm(user, 'approval_flows', 'manage')) {
         const required = !!setupModal.approval_required;
         const cleanLevels = required
-          ? (setupModal.levels || []).filter((l) => l.user_id).map((l) => ({
-              user_id: Number(l.user_id),
-              designation: l.designation || '',
-              time_limit: Math.max(1, Number(l.time_limit) || 1),
-              time_unit: l.time_unit || 'days',
-            }))
+          ? (setupModal.levels || [])
+              .filter((l) => l.user_id && setupSelectedMemberIds.includes(Number(l.user_id)))
+              .map((l) => ({
+                user_id: Number(l.user_id),
+                designation: l.designation || '',
+                time_limit: Math.max(1, Number(l.time_limit) || 1),
+                time_unit: l.time_unit || 'days',
+              }))
           : [];
-        if (required && cleanLevels.length === 0) {
-          toast('Add at least one approver or choose "Approval not required (skip)".', 'err');
-          setBusy(false);
-          return;
-        }
         await apiPost('/approval-flows', {
           project_id: Number(sub.project_id || selected?.id),
           subproject_id: Number(sub.id),
@@ -268,7 +476,7 @@ export default function ProjectsPage() {
         });
       }
       toast('Tower setup saved');
-      setSetupModal(null);
+      closeSetupModal();
       await loadSubs(selected.id, 1);
     } catch (e) { toast(errMsg(e), 'err'); } finally { setBusy(false); }
   };
@@ -351,7 +559,10 @@ export default function ProjectsPage() {
                       : <span className="muted" title={projectDetailsUnavailableMessage} role="button" aria-disabled="true" onClick={() => toast(projectDetailsUnavailableMessage, 'err')} style={{ cursor: 'not-allowed' }}>{selected.name}</span>}
                     {selected.is_active === false && <span className="pill red" style={{ marginLeft: 8 }}>Inactive</span>}
                   </h3>
-                  <div className="card-sub" style={{ margin: 0 }}>{selected.location || 'No location'} • Code {selected.short_code}</div>
+                  <div className="card-sub" style={{ margin: 0 }}>
+                    {selected.location || 'No location'} • Code {selected.short_code}
+                    {selected.building_type_id ? ` • ${(options.building_type || []).find((o) => Number(o.id) === Number(selected.building_type_id))?.label || ''}` : ''}
+                  </div>
                 </div>
                 <div className="flex" style={{ gap: 6 }}>
                   {projectDetailsAllowed
@@ -383,7 +594,7 @@ export default function ProjectsPage() {
                           {subprojectDetailsAllowed
                             ? <Link className="btn xs primary icon-action" href={`/subprojects/${s.id}`} aria-label="Open tower details" title="Open tower details"><IcEye /></Link>
                             : <button className="btn xs primary icon-action" type="button" aria-label="Open tower details" title={subprojectDetailsUnavailableMessage} aria-disabled="true" style={{ cursor: 'not-allowed' }} onClick={() => toast(subprojectDetailsUnavailableMessage, 'err')}><IcEye /></button>}
-                          {canSub('edit') && <button className="btn xs icon-action" aria-label="Edit tower and members" title="Edit tower and members" onClick={async () => { try { setBtHeads((await apiGet('/settings/building-type-heads')) || {}); } catch {} setMemberDropdownOpen(false); setHeadDropdownOpen(false); setSModal({ id: s.id, name: s.name, code: s.code || '', location: s.location || '', building_type_id: s.building_type_id || '', construction_type_id: s.construction_type_id || '', budget_head_ids: (s.budget_head_ids || []).map(Number), head_search: '', member_ids: s.members.map((m) => m.id), member_search: '', copy_to_subproject_ids: [] }); }}><IcEdit /></button>}
+                          {canSub('edit') && <button className="btn xs icon-action" aria-label="Edit tower and members" title="Edit tower and members" onClick={async () => { try { setBtHeads((await apiGet('/settings/building-type-heads')) || {}); } catch {} setMemberDropdownOpen(false); setHeadDropdownOpen(false); setSErrors({}); const effectiveBtId = selected?.building_type_id || s.building_type_id || ''; const effectiveCtId = selected?.construction_type_id || s.construction_type_id || ''; setSModal({ id: s.id, name: s.name, code: s.code || '', location: s.location || '', building_type_id: effectiveBtId, construction_type_id: effectiveCtId, budget_head_ids: (s.budget_head_ids || []).map(Number), head_search: '', copy_budget_heads_to_subproject_ids: [], member_ids: s.members.map((m) => m.id), member_search: '', copy_to_subproject_ids: [] }); }}><IcEdit /></button>}
                           {canSub('edit') && <button className="btn xs icon-action" aria-label={s.is_active === false ? 'Reactivate tower' : 'Deactivate tower'} title={s.is_active === false ? 'Reactivate tower' : 'Deactivate tower'} onClick={() => toggleActive('subprojects', s)}>{s.is_active === false ? <IcCheckCircle /> : <IcEyeOff />}</button>}
                           {canSub('delete') && <button className="btn xs danger icon-action" aria-label="Delete tower" title="Delete tower" onClick={() => del('subprojects', s.id)}><IcTrash /></button>}
                         </div>
@@ -402,36 +613,229 @@ export default function ProjectsPage() {
       </div>
 
       {pModal && (
-        <Modal title={pModal.id ? 'Edit Project' : 'New Project'} onClose={() => setPModal(null)}
-          footer={<><button className="btn" onClick={() => setPModal(null)}>Cancel</button><button className="btn primary" disabled={busy} onClick={saveProject}>{busy ? <span className="spinner" /> : 'Save'}</button></>}>
+        <Modal title={pModal.id ? 'Edit Project' : 'New Project'} onClose={closeProjectModal}
+          footer={<><button className="btn" onClick={closeProjectModal}>Cancel</button><button className="btn primary" disabled={busy} onClick={saveProject}>{busy ? <span className="spinner" /> : 'Save'}</button></>}>
           <div className="form-grid">
-            <div className="field span-2"><label>Project name</label><input className="input" value={pModal.name} onChange={(e) => setPModal({ ...pModal, name: e.target.value })} placeholder="e.g. KWT Pimpri II" /></div>
-            <div className="field"><label>Short code</label><input className="input" value={pModal.short_code} onChange={(e) => setPModal({ ...pModal, short_code: e.target.value.toUpperCase() })} placeholder="e.g. PL1412" /></div>
-            <div className="field"><label>Location</label>
+            <div className={`field span-2${pErrors.name ? ' has-error' : ''}`}>
+              <label htmlFor="project-name">Project name <span className="req" aria-hidden="true">*</span></label>
+              <input
+                id="project-name"
+                className="input"
+                required
+                maxLength={255}
+                aria-invalid={!!pErrors.name}
+                aria-describedby={pErrors.name ? 'project-name-error' : undefined}
+                value={pModal.name}
+                onChange={(e) => { setPModal({ ...pModal, name: e.target.value }); clearPError('name'); }}
+                placeholder="e.g. KWT Pimpri II"
+              />
+              {pErrors.name && <div id="project-name-error" className="field-error" role="alert">{pErrors.name}</div>}
+            </div>
+            <div className={`field${pErrors.short_code ? ' has-error' : ''}`}>
+              <label htmlFor="project-short-code">Short code <span className="req" aria-hidden="true">*</span></label>
+              <input
+                id="project-short-code"
+                className="input"
+                required
+                maxLength={50}
+                aria-invalid={!!pErrors.short_code}
+                aria-describedby={pErrors.short_code ? 'project-short-code-error' : undefined}
+                value={pModal.short_code}
+                onChange={(e) => { setPModal({ ...pModal, short_code: e.target.value.toUpperCase() }); clearPError('short_code'); }}
+                placeholder="e.g. PL1412"
+              />
+              {pErrors.short_code && <div id="project-short-code-error" className="field-error" role="alert">{pErrors.short_code}</div>}
+            </div>
+            <div className={`field${pErrors.location_id || pErrors.location ? ' has-error' : ''}`}>
+              <label>Location</label>
               <AddableSelect value={pModal.location_id || ''} options={options.location} addType="location" addTitle="Add location"
                 placeholder="— Select location —"
                 onChange={(v) => {
                   const m = options.location.find((o) => String(o.id) === String(v));
                   setPModal({ ...pModal, location_id: v || null, location: m?.label || '' });
+                  clearPError('location_id', 'location');
                 }} />
+              {(pErrors.location_id || pErrors.location) && <div className="field-error" role="alert">{pErrors.location_id || pErrors.location}</div>}
             </div>
-            <div className="field"><label>Client</label>
-              <SearchableSelect className="input" value={pModal.client_id || ''} onChange={(e) => setPModal({ ...pModal, client_id: e.target.value || null })}>
-                <option value="">— None —</option>
-                {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </SearchableSelect>
+            <div className={`field${pErrors.building_type_id ? ' has-error' : ''}`}>
+              <label>Building type <span className="req" aria-hidden="true">*</span></label>
+              <AddableSelect value={pModal.building_type_id || ''} options={options.building_type || []} addType="building_type" addTitle="Add building type"
+                placeholder="— Select building type —"
+                onChange={(v) => {
+                  const mapped = v ? (btHeads[v] || btHeads[Number(v)] || []).map(Number) : [];
+                  setPModal({ ...pModal, building_type_id: v || '', budget_head_ids: mapped });
+                  clearPError('building_type_id', ...(mapped.length ? ['budget_head_ids'] : []));
+                }} />
+              {pErrors.building_type_id && <div className="field-error" role="alert">{pErrors.building_type_id}</div>}
             </div>
-            <div className="field span-full"><label>Description</label><textarea className="input" value={pModal.description || ''} onChange={(e) => setPModal({ ...pModal, description: e.target.value })} /></div>
+            <div className={`field${pErrors.construction_type_id ? ' has-error' : ''}`}>
+              <label>Construction type <span className="req" aria-hidden="true">*</span></label>
+              <AddableSelect value={pModal.construction_type_id || ''} options={options.construction_type || []} addType="construction_type" addTitle="Add construction type"
+                placeholder="— Select construction type —"
+                onChange={(v) => { setPModal({ ...pModal, construction_type_id: v || '' }); clearPError('construction_type_id'); }} />
+              {pErrors.construction_type_id && <div className="field-error" role="alert">{pErrors.construction_type_id}</div>}
+            </div>
+            <div className={`field span-full${pErrors.budget_head_ids ? ' has-error' : ''}`}>
+              <label className="flex-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <span>Included budget heads <span className="req" aria-hidden="true">*</span> — {(pModal.budget_head_ids || []).length} selected</span>
+                {pModal.building_type_id && canMapBtHeads && (() => {
+                  const btLabel = (options.building_type || []).find((o) => Number(o.id) === Number(pModal.building_type_id))?.label || 'building type';
+                  const hasMap = (btHeads[pModal.building_type_id] || btHeads[Number(pModal.building_type_id)] || []).length > 0;
+                  return (
+                    <button type="button" className="hl-link" style={{ background: 'none', border: 0, padding: 0, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                      onClick={() => openBtMapModal(pModal.building_type_id, 'project')}>
+                      {hasMap ? `Manage ${btLabel} heads` : `+ Assign heads to ${btLabel}`}
+                    </button>
+                  );
+                })()}
+              </label>
+              {(() => {
+                const btId = pModal.building_type_id;
+                const mappedIds = btId ? (btHeads[btId] || btHeads[Number(btId)] || []).map(Number).filter(Boolean) : [];
+                const hasMapped = !!btId && mappedIds.length > 0;
+                const availableHeads = hasMapped
+                  ? (options.budget_head || []).filter((h) => mappedIds.includes(Number(h.id)))
+                  : (btId ? [] : (options.budget_head || []));
+                const hSearch = String(pModal.head_search || '').trim().toLowerCase();
+                const filteredHeads = availableHeads.filter((h) => String(h.label || '').toLowerCase().includes(hSearch));
+                const selIds = (pModal.budget_head_ids || []).map(Number);
+                const conflictingSel = hasMapped
+                  ? (options.budget_head || []).filter((h) => !mappedIds.includes(Number(h.id)) && selIds.includes(Number(h.id)))
+                  : [];
+                const selLabels = (options.budget_head || []).filter((h) => selIds.includes(Number(h.id))).map((h) => h.label);
+                return (
+                  <div ref={pHeadRef}>
+                    <button type="button" className="input flex-between" style={{ display: 'flex', alignItems: 'center', textAlign: 'left', cursor: 'pointer' }}
+                      aria-expanded={pHeadDropdownOpen} aria-invalid={!!pErrors.budget_head_ids} onClick={() => setPHeadDropdownOpen((open) => !open)}>
+                      <span>{selIds.length ? `${selIds.length} budget head${selIds.length === 1 ? '' : 's'} selected` : btId ? 'Select budget heads for this building type…' : 'Select building type first…'}</span>
+                      <IcChevron style={{ transform: 'rotate(90deg)' }} />
+                    </button>
+                    {pHeadDropdownOpen && (
+                      <div className="member-select-menu" role="group" aria-label="Select project budget heads">
+                        <input className="input" type="search" placeholder="Search budget heads…" value={pModal.head_search || ''}
+                          onChange={(e) => setPModal({ ...pModal, head_search: e.target.value })} />
+                        <div className="member-select-options">
+                          {filteredHeads.map((h) => (
+                            <label key={h.id} className="member-select-option">
+                              <input type="checkbox" className="check" checked={selIds.includes(Number(h.id))}
+                                onChange={(e) => {
+                                  const next = new Set(selIds);
+                                  if (e.target.checked) next.add(Number(h.id)); else next.delete(Number(h.id));
+                                  const nextArr = [...next];
+                                  setPModal({ ...pModal, budget_head_ids: nextArr });
+                                  if (nextArr.length > 0) clearPError('budget_head_ids');
+                                }} />
+                              <span>{h.label}</span>
+                            </label>
+                          ))}
+                          {filteredHeads.length === 0 && (
+                            <div className="empty">
+                              {btId ? (
+                                <div style={{ display: 'grid', gap: 8, justifyItems: 'center' }}>
+                                  <span>No budget heads mapped to this building type yet.</span>
+                                  {canMapBtHeads ? (
+                                    <button type="button" className="btn xs primary" onClick={() => openBtMapModal(btId, 'project')}>
+                                      Assign budget heads
+                                    </button>
+                                  ) : (
+                                    <span className="hint">Ask an admin to map them in Settings → Heads &amp; WBS → Building Type Heads.</span>
+                                  )}
+                                </div>
+                              ) : 'Select a building type first.'}
+                            </div>
+                          )}
+                        </div>
+                        {conflictingSel.length > 0 && (
+                          <div style={{ marginTop: 8, padding: 8, border: '1px solid var(--amber)', borderRadius: 8 }}>
+                            <div className="hint" style={{ color: 'var(--amber)', marginBottom: 4 }}>
+                              Heads outside this building type — uncheck to remove:
+                            </div>
+                            {conflictingSel.map((h) => (
+                              <label key={h.id} className="member-select-option">
+                                <input type="checkbox" className="check" checked
+                                  onChange={() => setPModal({ ...pModal, budget_head_ids: selIds.filter((id) => id !== Number(h.id)) })} />
+                                <span>{h.label}</span>
+                              </label>
+                            ))}
+                          </div>
+                        )}
+                        <div className="flex-between mt8">
+                          <span className="hint" style={{ maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selLabels.join(', ') || 'None selected'}</span>
+                          <div className="flex" style={{ gap: 6 }}>
+                            {availableHeads.length > 0 && (
+                              <button type="button" className="btn xs" onClick={() => {
+                                const nextArr = availableHeads.every((h) => selIds.includes(Number(h.id))) ? [] : availableHeads.map((h) => Number(h.id));
+                                setPModal({ ...pModal, budget_head_ids: nextArr });
+                                if (nextArr.length > 0) clearPError('budget_head_ids');
+                              }}>
+                                {availableHeads.every((h) => selIds.includes(Number(h.id))) ? 'Clear all' : 'Select all'}
+                              </button>
+                            )}
+                            <button type="button" className="btn xs" onClick={() => setPHeadDropdownOpen(false)}>Done</button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+              {pErrors.budget_head_ids && <div className="field-error" role="alert">{pErrors.budget_head_ids}</div>}
+            </div>
+            <div className={`field${pErrors.client_id ? ' has-error' : ''}`}>
+              <label htmlFor="project-client">Client</label>
+              <AddableSelect
+                value={pModal.client_id || ''}
+                options={clients}
+                labelKey="name"
+                allowAdd={hasPerm(user, 'clients', 'create')}
+                addTitle="Add client"
+                placeholder="— None —"
+                onAdd={async ({ label }) => {
+                  const created = await apiPost('/clients', { name: label });
+                  setClients((prev) => [...prev, created].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''))));
+                  toast('Client added');
+                  return created;
+                }}
+                onChange={(v) => { setPModal({ ...pModal, client_id: v || null }); clearPError('client_id'); }}
+              />
+              {pErrors.client_id && <div className="field-error" role="alert">{pErrors.client_id}</div>}
+            </div>
+            <div className={`field span-full${pErrors.description ? ' has-error' : ''}`}>
+              <label htmlFor="project-description">Description</label>
+              <textarea
+                id="project-description"
+                className="input"
+                aria-invalid={!!pErrors.description}
+                aria-describedby={pErrors.description ? 'project-description-error' : undefined}
+                value={pModal.description || ''}
+                onChange={(e) => { setPModal({ ...pModal, description: e.target.value }); clearPError('description'); }}
+              />
+              {pErrors.description && <div id="project-description-error" className="field-error" role="alert">{pErrors.description}</div>}
+            </div>
           </div>
         </Modal>
       )}
 
       {sModal && (
-        <Modal title={sModal.id ? `Edit ${sModal.name}` : `Add Tower to ${selected?.name}`} onClose={() => { setSModal(null); setCodeOpen(false); setMemberDropdownOpen(false); }}
-          footer={<><button className="btn" onClick={() => setSModal(null)}>Cancel</button><button className="btn primary" disabled={busy} onClick={saveSub}>{busy ? <span className="spinner" /> : 'Save'}</button></>}>
+        <Modal title={sModal.id ? `Edit ${sModal.name}` : `Add Tower to ${selected?.name}`} onClose={closeSubModal}
+          footer={<><button className="btn" onClick={closeSubModal}>Cancel</button><button className="btn primary" disabled={busy} onClick={saveSub}>{busy ? <span className="spinner" /> : 'Save'}</button></>}>
           <div className="form-grid">
-            <div className="field span-2"><label>Tower / Subproject name *</label><input className="input" required maxLength={255} value={sModal.name} onChange={(e) => setSModal({ ...sModal, name: e.target.value })} placeholder="e.g. Tower 4" /></div>
-            <div className="field">
+            <div className={`field span-2${sErrors.name ? ' has-error' : ''}`}>
+              <label htmlFor="subproject-name">Tower / Subproject name <span className="req" aria-hidden="true">*</span></label>
+              <input
+                id="subproject-name"
+                className="input"
+                required
+                maxLength={255}
+                aria-invalid={!!sErrors.name}
+                aria-describedby={sErrors.name ? 'subproject-name-error' : undefined}
+                value={sModal.name}
+                onChange={(e) => { setSModal({ ...sModal, name: e.target.value }); clearSError('name'); }}
+                placeholder="e.g. Tower 4"
+              />
+              {sErrors.name && <div id="subproject-name-error" className="field-error" role="alert">{sErrors.name}</div>}
+            </div>
+            <div className={`field${sErrors.code ? ' has-error' : ''}`}>
               <label>Project code <span className="muted" style={{ fontWeight: 400 }}>(auto-filled, read-only)</span></label>
               <div style={{ position: 'relative' }} ref={codeRef}>
                 <input
@@ -439,8 +843,9 @@ export default function ProjectsPage() {
                   value={sModal.id ? sModal.code : (selected?.short_code || sModal.code)}
                   readOnly={!sModal.id}
                   maxLength={50}
+                  aria-invalid={!!sErrors.code}
                   onFocus={() => sModal.id && setCodeOpen(true)}
-                  onChange={(e) => { setSModal({ ...sModal, code: e.target.value }); setCodeOpen(true); }}
+                  onChange={(e) => { setSModal({ ...sModal, code: e.target.value }); setCodeOpen(true); clearSError('code'); }}
                   placeholder="Project code"
                   autoComplete="off"
                 />
@@ -449,35 +854,59 @@ export default function ProjectsPage() {
                     {codeOptions.length === 0 ? (
                       <div className="code-empty">No tower codes yet for {selected?.name} — type to create the first one.</div>
                     ) : codeOptions.map((c) => (
-                      <button key={c} type="button" className="code-opt" onClick={() => { setSModal({ ...sModal, code: c }); setCodeOpen(false); }}>{c}</button>
+                      <button key={c} type="button" className="code-opt" onClick={() => { setSModal({ ...sModal, code: c }); setCodeOpen(false); clearSError('code'); }}>{c}</button>
                     ))}
                   </div>
                 )}
               </div>
+              {sErrors.code && <div className="field-error" role="alert">{sErrors.code}</div>}
             </div>
-            <div className="field"><label>Location</label>
-              <AddableSelect value={sModal.location} options={options.location} valueKey="label"
-                addType="location" addTitle="Add location" placeholder="— Select location —"
-                onChange={(v) => setSModal({ ...sModal, location: v })} />
-            </div>
-            <div className="field"><label>Building type</label>
-              <AddableSelect value={sModal.building_type_id || ''} options={options.building_type || []} addType="building_type" addTitle="Add building type"
+            <div className={`field${sErrors.building_type_id ? ' has-error' : ''}`}>
+              <label>
+                Building type <span className="req" aria-hidden="true">*</span>
+                {selected?.building_type_id && <span className="muted" style={{ fontWeight: 400 }}> (from project)</span>}
+              </label>
+              <AddableSelect
+                value={selected?.building_type_id || sModal.building_type_id || ''}
+                options={options.building_type || []}
+                addType="building_type"
+                addTitle="Add building type"
+                allowAdd={!selected?.building_type_id}
+                disabled={!!selected?.building_type_id}
                 placeholder="— Select building type —"
                 onChange={(v) => {
                   const mapped = v ? (btHeads[v] || btHeads[Number(v)] || []).map(Number) : [];
                   setSModal({ ...sModal, building_type_id: v || null, budget_head_ids: mapped });
-                }} />
+                  clearSError('building_type_id', ...(mapped.length ? ['budget_head_ids'] : []));
+                }}
+              />
+              {sErrors.building_type_id && <div className="field-error" role="alert">{sErrors.building_type_id}</div>}
             </div>
-            <div className="field"><label>Construction type</label>
-              <AddableSelect value={sModal.construction_type_id || ''} options={options.construction_type || []} addType="construction_type" addTitle="Add construction type"
+            <div className={`field${sErrors.construction_type_id ? ' has-error' : ''}`}>
+              <label>
+                Construction type <span className="req" aria-hidden="true">*</span>
+                {selected?.construction_type_id && <span className="muted" style={{ fontWeight: 400 }}> (from project)</span>}
+              </label>
+              <AddableSelect
+                value={selected?.construction_type_id || sModal.construction_type_id || ''}
+                options={options.construction_type || []}
+                addType="construction_type"
+                addTitle="Add construction type"
+                allowAdd={!selected?.construction_type_id}
+                disabled={!!selected?.construction_type_id}
                 placeholder="— Select construction type —"
-                onChange={(v) => setSModal({ ...sModal, construction_type_id: v || null })} />
+                onChange={(v) => { setSModal({ ...sModal, construction_type_id: v || null }); clearSError('construction_type_id'); }}
+              />
+              {sErrors.construction_type_id && <div className="field-error" role="alert">{sErrors.construction_type_id}</div>}
             </div>
-            <div className="field span-full">
-              <label>Included budget heads — {(sModal.budget_head_ids || []).length} selected</label>
+            <div className={`field span-full${sErrors.budget_head_ids ? ' has-error' : ''}`}>
+              <label>Included budget heads <span className="req" aria-hidden="true">*</span> — {(sModal.budget_head_ids || []).length} selected</label>
               {(() => {
-                const btId = sModal.building_type_id;
-                const mappedIds = btId ? (btHeads[btId] || btHeads[Number(btId)] || []).map(Number) : null;
+                const btId = selected?.building_type_id || sModal.building_type_id;
+                const projHeadIds = (selected?.budget_head_ids || []).map(Number).filter(Boolean);
+                const mappedIds = projHeadIds.length > 0
+                  ? projHeadIds
+                  : (btId ? (btHeads[btId] || btHeads[Number(btId)] || []).map(Number) : null);
                 const availableHeads = mappedIds ? (options.budget_head || []).filter((h) => mappedIds.includes(Number(h.id))) : (options.budget_head || []);
                 const hSearch = String(sModal.head_search || '').trim().toLowerCase();
                 const filteredHeads = availableHeads.filter((h) => String(h.label || '').toLowerCase().includes(hSearch));
@@ -486,7 +915,7 @@ export default function ProjectsPage() {
                 return (
                   <div ref={headRef}>
                     <button type="button" className="input flex-between" style={{ display: 'flex', alignItems: 'center', textAlign: 'left', cursor: 'pointer' }}
-                      aria-expanded={headDropdownOpen} onClick={() => setHeadDropdownOpen((open) => !open)}>
+                      aria-expanded={headDropdownOpen} aria-invalid={!!sErrors.budget_head_ids} onClick={() => setHeadDropdownOpen((open) => !open)}>
                       <span>{selIds.length ? `${selIds.length} budget head${selIds.length === 1 ? '' : 's'} selected` : btId ? 'Select budget heads for this building type…' : 'Select building type first (or pick heads)…'}</span>
                       <IcChevron style={{ transform: 'rotate(90deg)' }} />
                     </button>
@@ -501,14 +930,27 @@ export default function ProjectsPage() {
                                 onChange={(e) => {
                                   const next = new Set(selIds);
                                   if (e.target.checked) next.add(Number(h.id)); else next.delete(Number(h.id));
-                                  setSModal({ ...sModal, budget_head_ids: [...next] });
+                                  const nextArr = [...next];
+                                  setSModal({ ...sModal, budget_head_ids: nextArr });
+                                  if (nextArr.length > 0) clearSError('budget_head_ids');
                                 }} />
                               <span>{h.label}</span>
                             </label>
                           ))}
                           {filteredHeads.length === 0 && (
                             <div className="empty">
-                              {btId ? 'No budget heads mapped to this building type yet. Map them in Settings → Heads & WBS → Building Type Heads.' : 'No budget heads found'}
+                              {btId ? (
+                                <div style={{ display: 'grid', gap: 8, justifyItems: 'center' }}>
+                                  <span>No budget heads mapped to this building type yet.</span>
+                                  {canMapBtHeads ? (
+                                    <button type="button" className="btn xs primary" onClick={() => openBtMapModal(btId, 'subproject')}>
+                                      Assign budget heads
+                                    </button>
+                                  ) : (
+                                    <span className="hint">Ask an admin to map them in Settings → Heads &amp; WBS → Building Type Heads.</span>
+                                  )}
+                                </div>
+                              ) : 'No budget heads found'}
                             </div>
                           )}
                         </div>
@@ -516,7 +958,11 @@ export default function ProjectsPage() {
                           <span className="hint" style={{ maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selLabels.join(', ') || 'None selected'}</span>
                           <div className="flex" style={{ gap: 6 }}>
                             {availableHeads.length > 0 && (
-                              <button type="button" className="btn xs" onClick={() => setSModal({ ...sModal, budget_head_ids: selIds.length === availableHeads.length ? [] : availableHeads.map((h) => Number(h.id)) })}>
+                              <button type="button" className="btn xs" onClick={() => {
+                                const nextArr = selIds.length === availableHeads.length ? [] : availableHeads.map((h) => Number(h.id));
+                                setSModal({ ...sModal, budget_head_ids: nextArr });
+                                if (nextArr.length > 0) clearSError('budget_head_ids');
+                              }}>
                                 {selIds.length === availableHeads.length ? 'Clear all' : 'Select all'}
                               </button>
                             )}
@@ -528,12 +974,27 @@ export default function ProjectsPage() {
                   </div>
                 );
               })()}
+              {sErrors.budget_head_ids && <div className="field-error" role="alert">{sErrors.budget_head_ids}</div>}
             </div>
-            <div className="field span-full">
+            {!sModal.id && subs.length > 0 && (
+              <div className="field span-full">
+                <label>Assign the same budget heads to other towers in this project</label>
+                <div className="card" style={{ padding: 10, maxHeight: 130, overflowY: 'auto', boxShadow: 'none' }}>
+                  {subs.map((s) => (
+                    <label key={s.id} className="flex" style={{ padding: '5px 4px', cursor: 'pointer' }}>
+                      <input type="checkbox" className="check" checked={(sModal.copy_budget_heads_to_subproject_ids || []).includes(s.id)}
+                        onChange={(e) => setSModal({ ...sModal, copy_budget_heads_to_subproject_ids: e.target.checked ? [...(sModal.copy_budget_heads_to_subproject_ids || []), s.id] : (sModal.copy_budget_heads_to_subproject_ids || []).filter((x) => x !== s.id) })} />
+                      <span>{s.name}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className={`field span-full${sErrors.member_ids ? ' has-error' : ''}`}>
               <label>Assign members — {selectedMemberIds.length} selected</label>
               <div ref={memberRef}>
                 <button type="button" className="input flex-between" style={{ display: 'flex', alignItems: 'center', textAlign: 'left', cursor: 'pointer' }}
-                  aria-expanded={memberDropdownOpen} aria-controls="member-options-menu"
+                  aria-expanded={memberDropdownOpen} aria-controls="member-options-menu" aria-invalid={!!sErrors.member_ids}
                   onClick={() => setMemberDropdownOpen((open) => !open)}>
                   <span>{selectedMemberIds.length ? `${selectedMemberIds.length} members selected` : 'Select members'}</span>
                   <IcChevron style={{ transform: 'rotate(90deg)' }} />
@@ -546,7 +1007,7 @@ export default function ProjectsPage() {
                       {filteredMembers.map((member) => (
                         <label key={member.id} className="member-select-option">
                           <input type="checkbox" className="check" checked={selectedMemberIds.includes(Number(member.id))}
-                            onChange={(e) => toggleMember(member.id, e.target.checked)} />
+                            onChange={(e) => { toggleMember(member.id, e.target.checked); clearSError('member_ids'); }} />
                           <span>{member.name}<span className="hint"> — {member.role?.name || member.user_type}</span></span>
                         </label>
                       ))}
@@ -559,6 +1020,7 @@ export default function ProjectsPage() {
                   </div>
                 )}
               </div>
+              {sErrors.member_ids && <div className="field-error" role="alert">{sErrors.member_ids}</div>}
             </div>
             {!sModal.id && subs.length > 0 && (
               <div className="field span-full">
@@ -578,41 +1040,56 @@ export default function ProjectsPage() {
         </Modal>
       )}
       {setupModal && (
-        <Modal title={`Setup ${setupModal.subproject?.name}: Members & Approval`} onClose={() => setSetupModal(null)}
+        <Modal title={`Setup ${setupModal.subproject?.name}: Members & Approval`} onClose={closeSetupModal}
           footer={<>
-            <button className="btn" onClick={() => setSetupModal(null)}>Skip for now</button>
+            <button className="btn" onClick={closeSetupModal}>Skip for now</button>
             <button className="btn primary" disabled={busy} onClick={saveSetup}>{busy ? <span className="spinner" /> : 'Save setup'}</button>
           </>}>
           <div className="form-grid">
             <div className="field span-full">
-              <label>Members on {setupModal.subproject?.name} ({(setupModal.member_ids || []).length} selected)</label>
-              <div className="card" style={{ padding: 10, maxHeight: 150, overflowY: 'auto', boxShadow: 'none', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 6 }}>
-                {members.filter((m) => ['employee', 'admin'].includes(m.user_type)).map((m) => (
-                  <label key={m.id} className="flex" style={{ gap: 7, padding: '3px 4px', cursor: 'pointer', fontSize: 13 }}>
-                    <input type="checkbox" className="check" checked={(setupModal.member_ids || []).includes(Number(m.id))}
-                      onChange={(e) => {
-                        const set = new Set((setupModal.member_ids || []).map(Number));
-                        if (e.target.checked) set.add(Number(m.id)); else set.delete(Number(m.id));
-                        setSetupModal({ ...setupModal, member_ids: [...set] });
-                      }} />
-                    <span>{m.name}</span>
-                  </label>
-                ))}
+              <label>Members on {setupModal.subproject?.name} ({setupSelectedMemberIds.length} selected)</label>
+              <div ref={setupMemberRef}>
+                <button type="button" className="input flex-between" style={{ display: 'flex', alignItems: 'center', textAlign: 'left', cursor: 'pointer' }}
+                  aria-expanded={setupMemberDropdownOpen} aria-controls="setup-member-options-menu"
+                  onClick={() => setSetupMemberDropdownOpen((open) => !open)}>
+                  <span>{setupSelectedMemberIds.length ? `${setupSelectedMemberIds.length} member${setupSelectedMemberIds.length === 1 ? '' : 's'} selected` : 'Select members'}</span>
+                  <IcChevron style={{ transform: 'rotate(90deg)' }} />
+                </button>
+                {setupMemberDropdownOpen && (
+                  <div className="member-select-menu" id="setup-member-options-menu" role="group" aria-label="Select tower members">
+                    <input className="input" type="search" placeholder="Search members…" value={setupModal.member_search || ''}
+                      onChange={(e) => setSetupModal({ ...setupModal, member_search: e.target.value })} />
+                    <div className="member-select-options">
+                      {setupFilteredMembers.map((member) => (
+                        <label key={member.id} className="member-select-option">
+                          <input type="checkbox" className="check" checked={setupSelectedMemberIds.includes(Number(member.id))}
+                            onChange={(e) => toggleSetupMember(member.id, e.target.checked)} />
+                          <span>{member.name}<span className="hint"> — {member.role?.name || member.user_type}</span></span>
+                        </label>
+                      ))}
+                      {setupFilteredMembers.length === 0 && <div className="empty">No members found</div>}
+                    </div>
+                    <div className="flex-between mt8">
+                      <span className="hint" style={{ maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{setupSelectedMembers.map((member) => member.name).join(', ') || 'No members selected'}</span>
+                      <button type="button" className="btn xs" onClick={() => setSetupMemberDropdownOpen(false)}>Done</button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
             {hasPerm(user, 'approval_flows', 'manage') && (
-              <div className="field span-full">
+              <div className={`field span-full${setupError ? ' has-error' : ''}`}>
                 <label>Bill approval sequence</label>
                 <div className="flex" style={{ gap: 16, marginBottom: 10, flexWrap: 'wrap' }}>
                   <label className="flex" style={{ gap: 7, cursor: 'pointer', fontWeight: 600, fontSize: 13.5 }}>
                     <input type="radio" name="setup_approval" checked={!!setupModal.approval_required}
-                      onChange={() => setSetupModal({ ...setupModal, approval_required: true })} />
+                      onChange={() => { setSetupModal({ ...setupModal, approval_required: true }); setSetupError(''); }} />
                     <span>Approval required</span>
                   </label>
                   <label className="flex" style={{ gap: 7, cursor: 'pointer', fontWeight: 600, fontSize: 13.5 }}>
                     <input type="radio" name="setup_approval" checked={!setupModal.approval_required}
-                      onChange={() => setSetupModal({ ...setupModal, approval_required: false })} />
+                      onChange={() => { setSetupModal({ ...setupModal, approval_required: false }); setSetupError(''); }} />
                     <span>Approval not required (skip)</span>
                   </label>
                 </div>
@@ -625,14 +1102,21 @@ export default function ProjectsPage() {
                       <div key={idx} className="flex" style={{ gap: 8, marginBottom: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                         <span className="pill blue" style={{ minWidth: 64, textAlign: 'center' }}>Level {idx + 1}</span>
                         <SearchableSelect className="input" style={{ flex: '1 1 180px' }} value={lvl.user_id}
-                          onChange={(e) => setSetupModal({
-                            ...setupModal,
-                            levels: setupModal.levels.map((l, i) => (i === idx ? { ...l, user_id: e.target.value } : l)),
-                          })}>
-                          <option value="">Select approver…</option>
-                          {members.filter((m) => ['employee', 'admin'].includes(m.user_type)).map((u) => (
-                            <option key={u.id} value={u.id}>{u.name}</option>
-                          ))}
+                          onChange={(e) => {
+                            setSetupModal({
+                              ...setupModal,
+                              levels: setupModal.levels.map((l, i) => (i === idx ? { ...l, user_id: e.target.value } : l)),
+                            });
+                            setSetupError('');
+                          }}>
+                          <option value="">{setupSelectedMembers.length ? 'Select approver…' : 'Select tower members first…'}</option>
+                          {setupSelectedMembers.map((u) => {
+                            const takenIdx = (setupModal.levels || []).findIndex(
+                              (other, otherIdx) => otherIdx !== idx && other.user_id && Number(other.user_id) === Number(u.id),
+                            );
+                            const label = takenIdx >= 0 ? `${u.name} (already in Level ${takenIdx + 1})` : u.name;
+                            return <option key={u.id} value={u.id} disabled={takenIdx >= 0}>{label}</option>;
+                          })}
                         </SearchableSelect>
                         <input className="input" type="number" min="1" style={{ width: 72 }} value={lvl.time_limit}
                           onChange={(e) => setSetupModal({
@@ -653,15 +1137,85 @@ export default function ProjectsPage() {
                         )}
                       </div>
                     ))}
+                    {setupSelectedMembers.length === 0 && (
+                      <div className="hint" style={{ marginBottom: 8 }}>Select at least one member above to pick approvers.</div>
+                    )}
                     <button type="button" className="btn sm"
+                      disabled={setupSelectedMembers.length > 0 && setupModal.levels.length >= setupSelectedMembers.length}
+                      title={setupSelectedMembers.length > 0 && setupModal.levels.length >= setupSelectedMembers.length ? 'All selected tower members are already assigned a level' : undefined}
                       onClick={() => setSetupModal({ ...setupModal, levels: [...setupModal.levels, { user_id: '', designation: '', time_limit: 1, time_unit: 'days' }] })}>
                       + Add level
                     </button>
                   </div>
                 )}
+                {setupError && <div className="field-error" role="alert">{setupError}</div>}
               </div>
             )}
           </div>
+        </Modal>
+      )}
+      {btMapModal && (
+        <Modal
+          title={`Assign Budget Heads — ${btMapModal.buildingTypeLabel}`}
+          onClose={() => setBtMapModal(null)}
+          footer={
+            <>
+              <button type="button" className="btn" onClick={() => setBtMapModal(null)}>Cancel</button>
+              <button type="button" className="btn primary" disabled={busy || (options.budget_head || []).length === 0} onClick={saveBtMap}>
+                {busy ? <span className="spinner" /> : 'Save mapping'}
+              </button>
+            </>
+          }
+        >
+          {(options.budget_head || []).length === 0 ? (
+            <div className="empty">
+              No budget heads exist yet. Create them in{' '}
+              <Link className="hl-link" href="/settings/wbs?tab=heads">Settings → Budget Heads</Link> first.
+            </div>
+          ) : (() => {
+            const allHeads = options.budget_head || [];
+            const q = String(btMapModal.search || '').trim().toLowerCase();
+            const filtered = allHeads.filter((h) => String(h.label || '').toLowerCase().includes(q));
+            const selectedIds = btMapModal.headIds.map(Number);
+            const allSelected = allHeads.length > 0 && selectedIds.length === allHeads.length;
+            const toggleHead = (headId, checked) => {
+              const next = new Set(selectedIds);
+              if (checked) next.add(Number(headId)); else next.delete(Number(headId));
+              setBtMapModal((prev) => (prev ? { ...prev, headIds: [...next], error: '' } : prev));
+            };
+            return (
+              <div className={`field${btMapModal.error ? ' has-error' : ''}`}>
+                <div className="hint" style={{ marginBottom: 6 }}>
+                  Select the budget heads allowed for <b>{btMapModal.buildingTypeLabel}</b>. Saving will also select them here.
+                </div>
+                <div className="flex-between" style={{ gap: 10, flexWrap: 'wrap', marginBottom: 4 }}>
+                  <input className="input sm" type="search" style={{ flex: '1 1 200px' }} placeholder="Search budget heads…"
+                    value={btMapModal.search} onChange={(e) => setBtMapModal((prev) => (prev ? { ...prev, search: e.target.value } : prev))} />
+                  <div className="flex" style={{ gap: 6 }}>
+                    <span className="hint">{selectedIds.length} selected</span>
+                    <button type="button" className="btn xs" onClick={() => setBtMapModal((prev) => (prev ? {
+                      ...prev,
+                      headIds: allSelected ? [] : allHeads.map((h) => Number(h.id)),
+                      error: '',
+                    } : prev))}>
+                      {allSelected ? 'Clear all' : 'Select all'}
+                    </button>
+                  </div>
+                </div>
+                <div className="member-select-options" style={{ maxHeight: 280, border: '1px solid var(--border)', borderRadius: 8, padding: 6 }}>
+                  {filtered.map((h) => (
+                    <label key={h.id} className="member-select-option">
+                      <input type="checkbox" className="check" checked={selectedIds.includes(Number(h.id))}
+                        onChange={(e) => toggleHead(h.id, e.target.checked)} />
+                      <span>{h.label}</span>
+                    </label>
+                  ))}
+                  {filtered.length === 0 && <div className="empty">No matching budget heads</div>}
+                </div>
+                {btMapModal.error && <div className="field-error" role="alert">{btMapModal.error}</div>}
+              </div>
+            );
+          })()}
         </Modal>
       )}
     </AppShell>

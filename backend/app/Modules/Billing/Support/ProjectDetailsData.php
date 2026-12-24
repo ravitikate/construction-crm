@@ -32,6 +32,7 @@ class ProjectDetailsData
         // ── Budget heads (aggregate across the tower's budgets) ──
         $budgets = Budget::with('items')
             ->where('project_id', $projectId)
+            ->where('status', 'validated')
             ->when($subId, fn ($q) => $q->where('subproject_id', $subId))
             ->get();
 
@@ -47,7 +48,7 @@ class ProjectDetailsData
                 if (! isset($heads[$key])) {
                     $heads[$key] = [
                         'wbs_code' => $it->wbs_code,
-                        'budget_head' => $it->budget_head ?: $it->description,
+                        'budget_head' => $it->budget_head ?: $it->wbs_code,
                         'type' => $it->type,
                         'budget_amount' => 0.0,
                         'committed_wo' => 0.0,

@@ -9,18 +9,19 @@ import { useToast, errMsg } from '@/components/Toast';
 import { confirmAction } from '@/lib/sweet-alert';
 import { IcTrash } from '@/components/Icons';
 
-export default function ApprovalFlowPage() {
+export default function ApprovalFlowPage({ embedded = false, defaultProjectId = '', defaultSubprojectId = '' } = {}) {
   const { user } = useAuth();
   const toast = useToast();
   const [projects, setProjects] = useState([]);
-  const [projectId, setProjectId] = useState('');
+  const [projectId, setProjectId] = useState(defaultProjectId ? String(defaultProjectId) : '');
   const [subs, setSubs] = useState([]);
-  const [subprojectId, setSubprojectId] = useState(''); // '' = project-level
+  const [subprojectId, setSubprojectId] = useState(defaultSubprojectId ? String(defaultSubprojectId) : ''); // '' = project-level
   const [users, setUsers] = useState([]);
   const [flow, setFlow] = useState(null);
   const [inherited, setInherited] = useState(false);
   const [levels, setLevels] = useState([{ user_id: '', designation: '', time_limit: 1, time_unit: 'days' }]);
   const [approvalRequired, setApprovalRequired] = useState(true);
+  const [flowError, setFlowError] = useState('');
   const [busy, setBusy] = useState(false);
   const canManage = hasPerm(user, 'approval_flows', 'manage');
 
@@ -29,10 +30,11 @@ export default function ApprovalFlowPage() {
       try {
         const [p, u] = await Promise.all([apiGet('/projects'), apiGet('/users')]);
         setProjects(p); setUsers(u.filter((x) => ['employee', 'admin'].includes(x.user_type)));
-        if (p[0]) setProjectId(String(p[0].id));
+        if (defaultProjectId) setProjectId(String(defaultProjectId));
+        else if (p[0]) setProjectId(String(p[0].id));
       } catch (e) { toast(errMsg(e), 'err'); }
     })();
-  }, [toast]);
+  }, [defaultProjectId, toast]);
 
   useEffect(() => {
     if (!projectId) return;
@@ -55,8 +57,25 @@ export default function ApprovalFlowPage() {
   useEffect(() => { loadFlow(); }, [loadFlow]);
 
   const save = async () => {
+    setFlowError('');
     const clean = approvalRequired ? levels.filter((l) => l.user_id) : [];
-    if (approvalRequired && clean.length === 0) { toast('Add at least one approver or mark approval as not required.', 'err'); return; }
+    if (approvalRequired && clean.length === 0) {
+      const msg = 'Add at least one approver or mark approval as not required.';
+      setFlowError(msg);
+      toast(msg, 'err');
+      return;
+    }
+    const seen = new Set();
+    for (const l of clean) {
+      const uid = Number(l.user_id);
+      if (seen.has(uid)) {
+        const msg = 'The same person cannot be assigned to multiple approval levels.';
+        setFlowError(msg);
+        toast(msg, 'err');
+        return;
+      }
+      seen.add(uid);
+    }
     setBusy(true);
     try {
       await apiPost('/approval-flows', {
@@ -75,38 +94,55 @@ export default function ApprovalFlowPage() {
     try { await apiDelete(`/approval-flows/${flow.id}`); toast('Removed'); await loadFlow(); } catch (e) { toast(errMsg(e), 'err'); }
   };
 
-  const updateLevel = (i, patch) => setLevels(levels.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
-  const addLevel = () => setLevels([...levels, { user_id: '', designation: '', time_limit: 1, time_unit: 'days' }]);
-  const removeLevel = (i) => setLevels(levels.filter((_, idx) => idx !== i));
+  const updateLevel = (i, patch) => {
+    setLevels(levels.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
+    setFlowError('');
+  };
+  const addLevel = () => {
+    setLevels([...levels, { user_id: '', designation: '', time_limit: 1, time_unit: 'days' }]);
+    setFlowError('');
+  };
+  const removeLevel = (i) => {
+    setLevels(levels.filter((_, idx) => idx !== i));
+    setFlowError('');
+  };
 
   const scopeLabel = subprojectId ? `Tower: ${subs.find((s) => String(s.id) === subprojectId)?.name}` : 'Project-level (default for all towers)';
 
-  return (
-    <AppShell title="Approval Sequence" crumbs={<><b>Home</b> • Approval Sequence</>}>
-      <div className="page-head">
-        <h1>Bill Approval Sequence</h1>
-        <span className="sub">Define who approves abstracts, in order, and how long each level may take</span>
-      </div>
+  const content = (
+    <>
+      {!embedded && (
+        <div className="page-head">
+          <h1>Bill Approval Sequence</h1>
+          <span className="sub">Define who approves abstracts, in order, and how long each level may take</span>
+        </div>
+      )}
 
       <div className="card card-pad mb14">
         <div className="form-grid">
-          <div className="field">
-            <label>Project</label>
-            <SearchableSelect className="input" value={projectId} onChange={(e) => { setProjectId(e.target.value); setSubprojectId(''); }}>
-              {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </SearchableSelect>
-          </div>
-          <div className="field">
-            <label>Applies to</label>
-            <SearchableSelect className="input" value={subprojectId} onChange={(e) => setSubprojectId(e.target.value)}>
-              <option value="">Project-level (all towers without a specific flow)</option>
-              {subs.map((s) => <option key={s.id} value={s.id}>Tower: {s.name}</option>)}
-            </SearchableSelect>
-          </div>
+          {!embedded && (
+            <div className="field">
+              <label>Project</label>
+              <SearchableSelect className="input" value={projectId} onChange={(e) => { setProjectId(e.target.value); setSubprojectId(''); }}>
+                {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </SearchableSelect>
+            </div>
+          )}
+          {!defaultSubprojectId && (
+            <div className="field">
+              <label>Applies to</label>
+              <SearchableSelect className="input" value={subprojectId} onChange={(e) => setSubprojectId(e.target.value)}>
+                <option value="">Project-level (all towers without a specific flow)</option>
+                {subs.map((s) => <option key={s.id} value={s.id}>Tower: {s.name}</option>)}
+              </SearchableSelect>
+            </div>
+          )}
         </div>
-        <div className="hint mt8">
-          Create a <b>project-level</b> sequence once; then provision a <b>tower-level</b> sequence for any tower that needs a different chain (it overrides the project one).
-        </div>
+        {!defaultSubprojectId && (
+          <div className="hint mt8">
+            Create a <b>project-level</b> sequence once; then provision a <b>tower-level</b> sequence for any tower that needs a different chain (it overrides the project one).
+          </div>
+        )}
       </div>
 
       <div className="card card-pad">
@@ -146,7 +182,12 @@ export default function ApprovalFlowPage() {
               <label>Approver *</label>
               <SearchableSelect className="input" value={l.user_id} disabled={!canManage} onChange={(e) => updateLevel(i, { user_id: e.target.value })}>
                 <option value="">Select approver…</option>
-                {users.map((u) => <option key={u.id} value={u.id}>{u.name} {u.role ? `— ${u.role.name}` : ''}</option>)}
+                {users.map((u) => {
+                  const takenIdx = levels.findIndex((other, otherIdx) => otherIdx !== i && other.user_id && Number(other.user_id) === Number(u.id));
+                  const base = u.role ? `${u.name} — ${u.role.name}` : u.name;
+                  const label = takenIdx >= 0 ? `${base} (already in Level ${takenIdx + 1})` : base;
+                  return <option key={u.id} value={u.id} disabled={takenIdx >= 0}>{label}</option>;
+                })}
               </SearchableSelect>
             </div>
             <div className="field">
@@ -168,14 +209,24 @@ export default function ApprovalFlowPage() {
           </div>
         ))}
 
+        {flowError && <div className="field-error mb14" role="alert">{flowError}</div>}
+
         {canManage && (
           <div className="flex">
-            {approvalRequired && <button className="btn" onClick={addLevel}>+ Add level</button>}
+            {approvalRequired && (
+              <button className="btn" disabled={users.length > 0 && levels.length >= users.length}
+                title={users.length > 0 && levels.length >= users.length ? 'All available approvers are already assigned a level' : undefined}
+                onClick={addLevel}>
+                + Add level
+              </button>
+            )}
             <div style={{ flex: 1 }} />
             <button className="btn primary" disabled={busy} onClick={save}>{busy ? <span className="spinner" /> : 'Save sequence'}</button>
           </div>
         )}
       </div>
-    </AppShell>
+    </>
   );
+
+  return embedded ? content : <AppShell title="Approval Sequence" crumbs={<><b>Home</b> • Approval Sequence</>}>{content}</AppShell>;
 }

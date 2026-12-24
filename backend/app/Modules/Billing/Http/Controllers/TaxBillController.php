@@ -16,6 +16,8 @@ class TaxBillController extends Controller
         $q=TaxBill::with(['abstract.workOrder.project:id,name','abstract.workOrder.subproject:id,name','abstract.workOrder.vendor:id,name','approvals.approver:id,name'])->orderByDesc('id');
         if($request->user()->user_type==='vendor') $q->whereHas('abstract.workOrder',fn($w)=>$w->where('vendor_id',$request->user()->vendor_id));
         if($request->filled('status')) $q->where('status',$request->query('status'));
+        if($request->filled('project_id')) $q->whereHas('abstract.workOrder',fn($w)=>$w->where('project_id',$request->query('project_id')));
+        if($request->filled('subproject_id')) $q->whereHas('abstract.workOrder',fn($w)=>$w->where('subproject_id',$request->query('subproject_id')));
         if($request->filled('search')) {
             $search=$request->query('search');
             $q->where(fn($bill)=>$bill->where('bill_number','like',"%{$search}%")

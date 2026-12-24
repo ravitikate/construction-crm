@@ -8,7 +8,7 @@ import { apiGet } from '@/lib/api';
  * Forms offer them as suggestions; the list is empty when none are set up
  * or the settings module is off, and the fields stay plain inputs.
  */
-export function useWbsCodes(subprojectId) {
+export function useWbsCodes(subprojectId, refreshKey = 0) {
   const [codes, setCodes] = useState([]);
 
   useEffect(() => {
@@ -20,7 +20,7 @@ export function useWbsCodes(subprojectId) {
         .catch(() => {});
     }
     return () => { active = false; };
-  }, [subprojectId]);
+  }, [subprojectId, refreshKey]);
 
   return codes;
 }
