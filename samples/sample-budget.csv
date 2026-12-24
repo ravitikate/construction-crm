@@ -1,0 +1,9 @@
+WBS,Budget Head,Description,Unit,Quantity,Rates,Amount,Type
+PL1378-Bldg-1,Earth Work,Earth Work,,1,2808329.00,2808329.00,Building
+PL1378-Bldg-2,RCC & Steel Structure Work,RCC & Steel Structure Work,,1,83701767.00,83701767.00,Building
+PL1378-Bldg-3,Masonry Plaster Work,Masonry, Plaster Work,,1,8969395.00,8969395.00,Building
+PL1378-Bldg-4,Waterproofing Work,Waterproofing Work,,1,1907426.00,1907426.00,Building
+PL1378-Bldg-11,Electrical Work,Electrical Work,,1,59060683.26,59060683.26,Building
+PL1378-Bldg-15,Bldg Amenities-HVAC System ID Lobby,HVAC System ID Lobby,,1,7662439.60,7662439.60,Building
+PL1378-Bldg-18,Services Civil Infrastructure,Services Civil Infrastructure,,1,2024530.03,2024530.03,Development
+PL1378-Bldg-22,Technical Consultants,Technical Consultants,,1,2245360.03,2245360.03,Technical

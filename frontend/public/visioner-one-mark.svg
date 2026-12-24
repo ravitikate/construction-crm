@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="184" height="208" viewBox="0 0 184 208" role="img" aria-labelledby="title">
+  <title id="title">Visioner One tower mark</title>
+  <path d="M14 182h156v6H14z" fill="#132b45"/>
+  <path d="M24 84h40v96H24z" fill="#f47a20"/>
+  <path d="M68 29h47v151H68z" fill="#14283e"/>
+  <path d="M119 68h41v112h-41z" fill="#18a878"/>
+  <path d="M24 84h40v7H24z" fill="#e96813"/>
+  <path d="M68 29h47v8H68z" fill="#0f2035"/>
+  <path d="M119 68h41v7h-41z" fill="#118f68"/>
+  <g fill="#fff">
+    <path d="M33 103h8v10h-8zM47 103h8v10h-8zM33 125h8v10h-8zM47 125h8v10h-8zM33 147h8v10h-8zM47 147h8v10h-8z"/>
+    <path d="M79 50h9v10h-9zM95 50h9v10h-9zM79 76h9v10h-9zM95 76h9v10h-9zM79 102h9v10h-9zM95 102h9v10h-9zM79 128h9v10h-9zM95 128h9v10h-9zM79 154h9v10h-9zM95 154h9v10h-9z"/>
+    <path d="M128 89h8v10h-8zM143 89h8v10h-8zM128 113h8v10h-8zM143 113h8v10h-8zM128 137h8v10h-8zM143 137h8v10h-8zM128 161h8v10h-8zM143 161h8v10h-8z"/>
+  </g>
+</svg>

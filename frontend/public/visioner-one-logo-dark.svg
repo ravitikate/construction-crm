@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="312" viewBox="0 0 800 208" role="img" aria-labelledby="title desc">
+  <title id="title">Visioner One Consultants</title>
+  <desc id="desc">Three colorful construction towers alongside the Visioner One Consultants wordmark, optimized for dark backgrounds.</desc>
+  <g aria-hidden="true">
+    <path d="M18 184h156v6H18z" fill="#d7e0eb"/>
+    <path d="M28 86h40v96H28z" fill="#f47a20"/>
+    <path d="M72 31h47v151H72z" fill="#91a4ba"/>
+    <path d="M123 70h41v112h-41z" fill="#18a878"/>
+    <path d="M28 86h40v7H28z" fill="#e96813"/>
+    <path d="M72 31h47v8H72z" fill="#7e91a7"/>
+    <path d="M123 70h41v7h-41z" fill="#118f68"/>
+    <g fill="#14202c">
+      <path d="M37 105h8v10h-8zM51 105h8v10h-8zM37 127h8v10h-8zM51 127h8v10h-8zM37 149h8v10h-8zM51 149h8v10h-8z"/>
+      <path d="M83 52h9v10h-9zM99 52h9v10h-9zM83 78h9v10h-9zM99 78h9v10h-9zM83 104h9v10h-9zM99 104h9v10h-9zM83 130h9v10h-9zM99 130h9v10h-9zM83 156h9v10h-9zM99 156h9v10h-9z"/>
+      <path d="M132 91h8v10h-8zM147 91h8v10h-8zM132 115h8v10h-8zM147 115h8v10h-8zM132 139h8v10h-8zM147 139h8v10h-8zM132 163h8v10h-8zM147 163h8v10h-8z"/>
+    </g>
+  </g>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <text x="210" y="108" fill="#f7f8fa" font-size="66" font-weight="800" textLength="570" lengthAdjust="spacingAndGlyphs">VISIONER ONE</text>
+    <text x="214" y="151" fill="#c7d1dd" font-size="23" font-weight="600" letter-spacing="4.9" textLength="525" lengthAdjust="spacingAndGlyphs">CONSULTANTS</text>
+  </g>
+</svg>

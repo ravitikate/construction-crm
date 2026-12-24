@@ -1,0 +1,276 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useParams, useSearchParams } from 'next/navigation';
+import Link from 'next/link';
+import AppShell from '@/components/AppShell';
+import { apiDownload, apiGet, apiPost } from '@/lib/api';
+import { useToast, errMsg } from '@/components/Toast';
+import { IcCheckCircle, IcChat, IcDownload, IcHourglass, IcSend, IcXCircle } from '@/components/Icons';
+import { inr, fmtDate, fmtDateTime } from '@/lib/format';
+import { confirmAction } from '@/lib/sweet-alert';
+
+export default function TaxBillDetailPage() {
+  const { id } = useParams();
+  const search = useSearchParams();
+  const toast = useToast();
+  const [bill, setBill] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [message, setMessage] = useState('');
+  const [messageKind, setMessageKind] = useState('observation');
+  const [sendingMessage, setSendingMessage] = useState(false);
+  const [showAllMessages, setShowAllMessages] = useState(false);
+  const [remarks, setRemarks] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [downloadingDocumentId, setDownloadingDocumentId] = useState(null);
+  const chatRef = useRef(null);
+
+  const load = useCallback(async () => {
+    try { setBill(await apiGet(`/tax-bills/${id}`)); }
+    catch (e) { toast(errMsg(e), 'err'); }
+  }, [id, toast]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const loadMessages = useCallback(async () => {
+    if (!bill?.abstract_bill_id || !bill.can_observe) return;
+    try {
+      const abstract = await apiGet(`/bills/${bill.abstract_bill_id}`);
+      setMessages(abstract.messages || []);
+    } catch (e) {
+      toast(errMsg(e), 'err');
+    }
+  }, [bill?.abstract_bill_id, bill?.can_observe, toast]);
+
+  useEffect(() => { loadMessages(); }, [loadMessages]);
+
+  useEffect(() => {
+    if (search?.get('tab') === 'chat' && bill?.can_observe) {
+      setTimeout(() => chatRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
+    }
+  }, [bill, search]);
+
+  const act = async (decision) => {
+    const level = bill.action_level || bill.current_level;
+    if (decision === 'approve' && !(await confirmAction(`Approve Bill ${bill.bill_number} at Level ${level}?`, { confirmText: 'Approve Bill' }))) return;
+    if (decision === 'reject' && !(await confirmAction(`Reject Bill ${bill.bill_number} at Level ${level}? It will be returned for the appropriate correction or review.`, { confirmText: 'Reject Bill', danger: true }))) return;
+    setBusy(true);
+    try {
+      const updated = await apiPost(`/tax-bills/${id}/act`, { decision, remarks });
+      setBill(updated);
+      toast(decision === 'approve'
+        ? updated.status === 'approved' ? 'Bill approved — sent to Accounts for payment' : 'Bill approved at this level'
+        : updated.status === 'returned_to_vendor' ? 'Bill returned to the vendor for correction' : 'Bill returned to Level 1');
+      setRemarks('');
+      await load();
+    } catch (e) { toast(errMsg(e), 'err'); }
+    finally { setBusy(false); }
+  };
+
+  const sendMessage = async () => {
+    if (!message.trim() || sendingMessage) return;
+    setSendingMessage(true);
+    try {
+      await apiPost(`/bills/${bill.abstract_bill_id}/messages`, { body: message.trim(), kind: messageKind });
+      const abstract = await apiGet(`/bills/${bill.abstract_bill_id}`);
+      setMessages(abstract.messages || []);
+      setMessage('');
+    } catch (e) { toast(errMsg(e), 'err'); }
+    finally { setSendingMessage(false); }
+  };
+
+  const openChat = () => chatRef.current?.scrollIntoView({ behavior: 'smooth' });
+
+  const downloadDocument = async (document) => {
+    setDownloadingDocumentId(document.id);
+    try { await apiDownload(`/bills/${bill.abstract_bill_id}/documents/${document.id}`, document.original_name); }
+    catch (e) { toast(errMsg(e), 'err'); }
+    finally { setDownloadingDocumentId(null); }
+  };
+
+  if (!bill) return <AppShell title="Bill"><div className="card card-pad"><span className="spinner" /> Loading Bill…</div></AppShell>;
+  const approvals = bill.approvals || [];
+  const currentApproval = bill.status === 'in_approval'
+    ? approvals.find((approval) => approval.status === 'pending' && Number(approval.level) === Number(bill.current_level))
+      || approvals.find((approval) => approval.status === 'pending')
+    : null;
+  const actionApproval = approvals.find((approval) => Number(approval.level) === Number(bill.action_level));
+  const canApprove = bill.can_approve && bill.status === 'in_approval';
+  const canReject = bill.can_reject && bill.status === 'in_approval';
+  const canObserve = bill.can_observe;
+  const canAct = canApprove || canReject;
+  const itemTotals = (bill.items || []).reduce((totals, item) => ({
+    amount: totals.amount + Number(item.amount || 0),
+    gst: totals.gst + Number(item.gst_amount || 0),
+    retention: totals.retention + Number(item.retention_amount || 0),
+    total: totals.total + Number(item.total || 0),
+  }), { amount: 0, gst: 0, retention: 0, total: 0 });
+
+  return (
+    <AppShell title="Tax Bill">
+      <div className="page-head">
+        <div>
+          <h1>Bill {bill.bill_number}</h1>
+          <span className="sub">Tax invoice {bill.invoice_number} · <span className={`pill ${bill.status === 'approved' ? 'green' : bill.status === 'rejected' ? 'red' : 'amber'}`}>{bill.status === 'returned_to_vendor' ? 'Returned to vendor' : bill.status.replaceAll('_', ' ')}</span></span>
+        </div>
+        <div className="actions">
+          {canApprove && <button type="button" className="btn green" disabled={busy}
+            onClick={() => act('approve')}>✓ Approve Bill</button>}
+          {canObserve && <button type="button" className="btn warning" onClick={openChat}><IcChat /> Observation</button>}
+          {canReject && <button type="button" className="btn danger-solid" disabled={busy || !remarks.trim()}
+            onClick={() => act('reject')}>✕ Reject Bill</button>}
+          {canAct && <input className="input" style={{ width: 220 }} maxLength={500} placeholder="Remarks / rejection reason" value={remarks} onChange={(e) => setRemarks(e.target.value)} />}
+          <Link className="btn" href={`/bills/${bill.abstract_bill_id}`}>Open Abstract</Link>
+        </div>
+      </div>
+
+      {bill.status === 'returned_to_vendor' && (
+        <div className="card card-pad mb14" style={{ borderLeft: '4px solid var(--amber)', background: 'var(--amber-soft)', color: 'var(--text)' }}>
+          <b>Returned to vendor for correction.</b>{' '}
+          <span className="muted">Update the tax invoice from the abstract page and resubmit it to restart approvals from Level 1.</span>
+        </div>
+      )}
+
+      <div className="stat-grid">
+        <div className="stat"><div className="lbl">Project / Subproject</div><div className="val" style={{ fontSize: 16 }}>{bill.project} / {bill.subproject}</div></div>
+        <div className="stat"><div className="lbl">Vendor</div><div className="val" style={{ fontSize: 16 }}>{bill.vendor}</div></div>
+        <div className="stat"><div className="lbl">Tax Invoice Date</div><div className="val" style={{ fontSize: 16 }}>{fmtDate(bill.invoice_date)}</div></div>
+        <div className="stat green"><div className="lbl">Invoice Total</div><div className="val" style={{ fontSize: 16 }}>{inr(bill.total_amount)}</div></div>
+      </div>
+
+      <div className="card card-pad mb14">
+        <h3 className="card-title">Abstract Items · Bill quantities</h3>
+        <div className="card-sub">All work items included in this Bill and their submitted quantities.</div>
+        {bill.items?.length ? (
+          <div className="table-wrap">
+            <table className="tbl">
+              <thead><tr><th>Sr</th><th>WBS</th><th>Description</th><th>Unit</th><th className="num">BOQ Qty</th><th className="num">Prev Qty</th><th className="num">This Bill Qty</th><th className="num">Rate</th><th className="num">Amount</th><th className="num">GST</th><th className="num">Retention</th><th className="num">Total</th></tr></thead>
+              <tbody>
+                {bill.items.map((item) => (
+                  <tr key={item.id}>
+                    <td className="muted">{item.sr_no}</td>
+                    <td className="mono" style={{ fontSize: 12 }}>{item.wbs_code || '—'}</td>
+                    <td style={{ maxWidth: 320 }}>{item.description}</td>
+                    <td>{item.unit || '—'}</td>
+                    <td className="num">{Number(item.boq_qty).toLocaleString()}</td>
+                    <td className="num muted">{item.prev_qty}</td>
+                    <td className="num strong" style={{ color: 'var(--primary)' }}>{item.qty}</td>
+                    <td className="num">{inr(item.rate, false)}</td>
+                    <td className="num">{inr(item.amount, false)}</td>
+                    <td className="num">{inr(item.gst_amount, false)} <span className="muted">({item.gst_percent}%)</span></td>
+                    <td className="num">−{inr(item.retention_amount, false)} <span className="muted">({item.retention_percent}%)</span></td>
+                    <td className="num strong">{inr(item.total, false)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr style={{ background: '#fbfcfe' }}>
+                  <td colSpan={8} className="num strong">Totals</td>
+                  <td className="num strong">{inr(itemTotals.amount, false)}</td>
+                  <td className="num strong">{inr(itemTotals.gst, false)}</td>
+                  <td className="num strong">−{inr(itemTotals.retention, false)}</td>
+                  <td className="num strong">{inr(itemTotals.total, false)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        ) : <div className="empty">No abstract items are available for this Bill.</div>}
+      </div>
+
+      {bill.documents?.length > 0 && (
+        <div className="card card-pad mb14">
+          <h3 className="card-title">Tax invoice documents</h3>
+          {bill.documents.map((document) => (
+            <div className="flex-between mt8" key={document.id}>
+              <span><b>{document.document_name}</b><span className="hint"> · {document.original_name}</span></span>
+              <button type="button" className="btn xs icon-action" disabled={downloadingDocumentId === document.id}
+                aria-label={`Download ${document.document_name}`} title={`Download ${document.document_name}`}
+                onClick={() => downloadDocument(document)}><IcDownload /></button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="card card-pad mb14">
+        <h3 className="card-title">Bill approval levels</h3>
+        <div className="table-wrap">
+          <table className="tbl">
+            <thead><tr><th>Level</th><th>Approver</th><th>Status</th><th>Remarks</th><th>Acted at</th></tr></thead>
+            <tbody>
+              {approvals.map((approval) => {
+                const isCurrent = currentApproval?.level === approval.level;
+                const isEmergencyAction = bill.can_act && actionApproval?.level === approval.level && !isCurrent;
+                const isWaiting = approval.status === 'pending' && !isCurrent && !isEmergencyAction;
+                const displayStatus = isWaiting ? 'waiting' : approval.status;
+                return (
+                <tr key={approval.level} style={isCurrent || isEmergencyAction ? { background: 'var(--primary-soft)', fontWeight: 700 } : undefined}>
+                  <td>Level {approval.level}</td><td>{approval.approver}</td>
+                  <td>
+                    <span className="ws-line">
+                      {approval.status === 'approved' ? <IcCheckCircle size={15} style={{ color: 'var(--green)' }} />
+                        : approval.status === 'rejected' ? <IcXCircle size={15} style={{ color: 'var(--red)' }} />
+                          : <IcHourglass size={15} style={{ color: isCurrent ? 'var(--amber)' : 'var(--text-3)' }} />}
+                      <span className={`pill ${approval.status === 'approved' ? 'green' : approval.status === 'skipped' ? 'gray' : approval.status === 'rejected' ? 'red' : isCurrent ? 'amber' : 'gray'}`}>
+                        {isCurrent ? 'Pending now' : isEmergencyAction ? 'Emergency approval available' : displayStatus}
+                      </span>
+                    </span>
+                  </td>
+                  <td>{approval.remarks || '—'}</td><td>{fmtDate(approval.acted_at)}</td>
+                </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {canAct && (
+        <div className="card card-pad">
+          <div className="hint mt8">
+            {actionApproval && currentApproval && Number(actionApproval.level) > Number(currentApproval.level)
+              ? `You are assigned Level ${actionApproval.level}. Approving now will mark pending lower levels as skipped; rejecting returns the Bill to Level 1.`
+              : 'Approval proceeds one level at a time. The next level becomes active after this approval.'}
+          </div>
+        </div>
+      )}
+
+      {canObserve && <div className="card card-pad mb14" id="bill-chat" ref={chatRef}>
+        <h3 className="card-title"><IcChat /> Observations &amp; Chat</h3>
+        <div className="card-sub">Latest five messages are shown first. Use Details to expand the full conversation.</div>
+        <div className="flex" style={{ gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+          <div className="seg">
+            <button type="button" className={messageKind === 'observation' ? 'on' : ''} onClick={() => setMessageKind('observation')}>Observation</button>
+            <button type="button" className={messageKind === 'message' ? 'on' : ''} onClick={() => setMessageKind('message')}>Message</button>
+          </div>
+          <textarea className="input" rows={2} maxLength={2000} style={{ flex: 1, minWidth: 220 }}
+            placeholder={messageKind === 'observation' ? 'Write a new observation…' : 'Write a message…'}
+            value={message} onChange={(e) => setMessage(e.target.value)} />
+          <button type="button" className={`btn ${messageKind === 'observation' ? 'warning' : 'primary'}`}
+            disabled={sendingMessage || !message.trim()} onClick={sendMessage}>
+            {sendingMessage ? <span className="spinner" /> : <><IcSend /> {messageKind === 'observation' ? 'Add Observation' : 'Send'}</>}
+          </button>
+        </div>
+        <div style={{ maxHeight: 420, overflowY: 'auto', marginBottom: 12 }}>
+          {messages.length
+            ? (showAllMessages ? messages : messages.slice(0, 5)).map((item) => (
+              <div key={item.id} className={item.kind === 'observation' ? 'obs-card' : 'msg-bubble'}>
+                <div className="meta">
+                  {item.kind === 'observation' && <span className="pill amber" style={{ fontSize: 10 }}>OBSERVATION</span>}
+                  <b>{item.sender || 'Member'}</b>
+                  <span className="pill gray" style={{ fontSize: 10, textTransform: 'capitalize' }}>{item.sender_type}</span>
+                  <span style={{ marginLeft: 'auto' }}>{fmtDateTime(item.created_at)}</span>
+                </div>
+                <div style={{ whiteSpace: 'pre-wrap' }}>{item.body}</div>
+              </div>
+            ))
+            : <div className="empty">No observations or messages yet.</div>}
+        </div>
+        {messages.length > 5 && (
+          <button type="button" className="btn sm" onClick={() => setShowAllMessages((show) => !show)}>
+            {showAllMessages ? 'Show latest 5' : 'Details · Show all chat'}
+          </button>
+        )}
+      </div>}
+    </AppShell>
+  );
+}
