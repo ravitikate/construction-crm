@@ -94,6 +94,21 @@ export default function ApprovalFlowPage({ embedded = false, defaultProjectId = 
     try { await apiDelete(`/approval-flows/${flow.id}`); toast('Removed'); await loadFlow(); } catch (e) { toast(errMsg(e), 'err'); }
   };
 
+  const activeSub = subprojectId ? subs.find((s) => String(s.id) === String(subprojectId)) : null;
+  const assignedMemberIds = activeSub?.members?.length ? new Set(activeSub.members.map((m) => Number(m.id))) : null;
+  const eligibleUsers = assignedMemberIds ? users.filter((u) => assignedMemberIds.has(Number(u.id))) : users;
+  const approverChoices = (levelUserId) => {
+    if (!assignedMemberIds) return users;
+    return users.filter((u) => assignedMemberIds.has(Number(u.id)) || (levelUserId && Number(u.id) === Number(levelUserId)));
+  };
+  const userMeta = (u) => {
+    if (!u) return { role: '', dept: '', desig: '' };
+    const role = typeof u.role === 'object' ? (u.role?.name || '') : (u.role || '');
+    const dept = typeof u.department === 'object' ? (u.department?.name || '') : (u.department || '');
+    const desig = typeof u.designation === 'object' ? (u.designation?.name || '') : (u.designation || '');
+    return { role, dept, desig };
+  };
+
   const updateLevel = (i, patch) => {
     setLevels(levels.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
     setFlowError('');
@@ -172,50 +187,56 @@ export default function ApprovalFlowPage({ embedded = false, defaultProjectId = 
 
         {!approvalRequired ? (
           <div className="hint mb14">Abstracts and bills for this scope will be auto-approved on submit without an approval sequence.</div>
-        ) : levels.map((l, i) => (
-          <div key={i} className="card card-pad mb14" style={{ boxShadow: 'none', display: 'grid', gridTemplateColumns: '70px 1.4fr 1fr 120px 110px auto', gap: 10, alignItems: 'end' }}>
-            <div>
-              <label className="hint" style={{ fontWeight: 700 }}>Level</label>
-              <div className="pill blue" style={{ marginTop: 6, fontSize: 13 }}>Level {i + 1}</div>
+        ) : levels.map((l, i) => {
+          const choices = approverChoices(l.user_id);
+          return (
+            <div key={i} className="card" style={{ boxShadow: 'none', padding: '8px 12px', marginBottom: 8 }}>
+              <div className="approval-level-row" style={{ alignItems: 'center' }}>
+                <div className="approval-level-badge" style={{ display: 'flex', alignItems: 'center' }}>
+                  <span className="pill amber" style={{ fontSize: 12, padding: '4px 10px' }}>L{i + 1}</span>
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <SearchableSelect
+                    className="input sm"
+                    aria-label={`Approver for level ${i + 1}`}
+                    value={l.user_id}
+                    disabled={!canManage}
+                    onChange={(e) => {
+                      const uid = e.target.value;
+                      const picked = users.find((u) => String(u.id) === String(uid));
+                      const pm = userMeta(picked);
+                      updateLevel(i, { user_id: uid, designation: pm.desig || pm.role || '' });
+                    }}
+                  >
+                    <option value="">Select approver…</option>
+                    {choices.map((u) => {
+                      const takenIdx = levels.findIndex((other, otherIdx) => otherIdx !== i && other.user_id && Number(other.user_id) === Number(u.id));
+                      const um = userMeta(u);
+                      const info = [um.role, um.dept, um.desig].filter(Boolean).join(' · ');
+                      const base = info ? `${u.name} (${info})` : u.name;
+                      const label = takenIdx >= 0 ? `${base} — L${takenIdx + 1}` : base;
+                      return <option key={u.id} value={u.id} disabled={takenIdx >= 0}>{label}</option>;
+                    })}
+                  </SearchableSelect>
+                </div>
+                <input className="input sm" type="number" min="1" aria-label="Time allowed" disabled={!canManage} value={l.time_limit} onChange={(e) => updateLevel(i, { time_limit: e.target.value })} />
+                <SearchableSelect className="input sm" aria-label="Time unit" disabled={!canManage} value={l.time_unit} onChange={(e) => updateLevel(i, { time_unit: e.target.value })}>
+                  <option value="hours">Hours</option>
+                  <option value="days">Days</option>
+                </SearchableSelect>
+                <div>{canManage && levels.length > 1 && <button type="button" className="btn xs danger icon-action" aria-label={`Remove approval level ${i + 1}`} title={`Remove approval level ${i + 1}`} onClick={() => removeLevel(i)}><IcTrash /></button>}</div>
+              </div>
             </div>
-            <div className="field">
-              <label>Approver *</label>
-              <SearchableSelect className="input" value={l.user_id} disabled={!canManage} onChange={(e) => updateLevel(i, { user_id: e.target.value })}>
-                <option value="">Select approver…</option>
-                {users.map((u) => {
-                  const takenIdx = levels.findIndex((other, otherIdx) => otherIdx !== i && other.user_id && Number(other.user_id) === Number(u.id));
-                  const base = u.role ? `${u.name} — ${u.role.name}` : u.name;
-                  const label = takenIdx >= 0 ? `${base} (already in Level ${takenIdx + 1})` : base;
-                  return <option key={u.id} value={u.id} disabled={takenIdx >= 0}>{label}</option>;
-                })}
-              </SearchableSelect>
-            </div>
-            <div className="field">
-              <label>Designation</label>
-              <input className="input" disabled={!canManage} value={l.designation} onChange={(e) => updateLevel(i, { designation: e.target.value })} placeholder="e.g. Project Engineer" />
-            </div>
-            <div className="field">
-              <label>Time allowed</label>
-              <input className="input" type="number" min="1" disabled={!canManage} value={l.time_limit} onChange={(e) => updateLevel(i, { time_limit: e.target.value })} />
-            </div>
-            <div className="field">
-              <label>Unit</label>
-              <SearchableSelect className="input" disabled={!canManage} value={l.time_unit} onChange={(e) => updateLevel(i, { time_unit: e.target.value })}>
-                <option value="hours">Hours</option>
-                <option value="days">Days</option>
-              </SearchableSelect>
-            </div>
-            <div>{canManage && levels.length > 1 && <button type="button" className="btn xs danger icon-action" aria-label={`Remove approval level ${i + 1}`} title={`Remove approval level ${i + 1}`} onClick={() => removeLevel(i)}><IcTrash /></button>}</div>
-          </div>
-        ))}
+          );
+        })}
 
         {flowError && <div className="field-error mb14" role="alert">{flowError}</div>}
 
         {canManage && (
           <div className="flex">
             {approvalRequired && (
-              <button className="btn" disabled={users.length > 0 && levels.length >= users.length}
-                title={users.length > 0 && levels.length >= users.length ? 'All available approvers are already assigned a level' : undefined}
+              <button className="btn" disabled={eligibleUsers.length > 0 && levels.length >= eligibleUsers.length}
+                title={eligibleUsers.length > 0 && levels.length >= eligibleUsers.length ? 'All assigned members are already assigned a level' : undefined}
                 onClick={addLevel}>
                 + Add level
               </button>

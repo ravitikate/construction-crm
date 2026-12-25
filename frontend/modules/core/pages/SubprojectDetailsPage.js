@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import AppShell from '@/components/AppShell';
 import DetailsView from '@/components/DetailsView';
+import AssignedMembersCard from '@/components/AssignedMembersCard';
 import BudgetsPage from '@/modules/billing/pages/BudgetsPage';
 import WorkOrdersPage from '@/modules/billing/pages/WorkOrdersPage';
 import PurchaseOrdersPage from '@/modules/purchase/pages/PurchaseOrdersPage';
@@ -19,8 +20,10 @@ import {
   IcCheckCircle,
   IcDoc,
   IcFlow,
+  IcMenu,
   IcOrder,
   IcTree,
+  IcX,
 } from '@/components/Icons';
 import { apiGet } from '@/lib/api';
 import { useToast, errMsg } from '@/components/Toast';
@@ -35,6 +38,7 @@ export default function SubprojectDetailsPage() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [tab, setTab] = useState('overview');
+  const [subnavOpen, setSubnavOpen] = useState(false);
   const canViewProject = user?.user_type !== 'vendor' && hasPerm(user, 'projects', 'view');
   const billingOn = moduleEnabled('billing', user);
   const purchaseOn = moduleEnabled('purchase', user);
@@ -67,6 +71,7 @@ export default function SubprojectDetailsPage() {
 
   const openTab = (nextTab) => {
     setTab(nextTab);
+    setSubnavOpen(false);
     if (nextTab === 'overview') load();
   };
 
@@ -107,7 +112,39 @@ export default function SubprojectDetailsPage() {
       </div>
 
       <div className="project-workspace">
-        <aside className="project-subnav" aria-label="Tower sections">
+        <button
+          type="button"
+          className="project-subnav-toggle"
+          aria-expanded={subnavOpen}
+          onClick={() => setSubnavOpen(true)}
+        >
+          <span className="toggle-left">
+            <IcMenu />
+            <span>{s.name} Menu</span>
+          </span>
+          <span className="toggle-current">
+            {{
+              overview: 'Tower Overview',
+              budgets: 'Budgets',
+              'work-orders': 'Work Orders',
+              'purchase-orders': 'Purchase Orders',
+              abstracts: 'Abstracts',
+              bills: 'Bills',
+              payments: 'Payments',
+              approvers: 'Approvers',
+            }[tab] || 'Tower Overview'}
+          </span>
+        </button>
+
+        {subnavOpen && <div className="project-subnav-backdrop" onClick={() => setSubnavOpen(false)} />}
+
+        <aside className={`project-subnav${subnavOpen ? ' open' : ''}`} aria-label="Tower sections">
+          <div className="project-subnav-mobile-head">
+            <strong>{s.name}</strong>
+            <button type="button" className="close-btn" aria-label="Close menu" onClick={() => setSubnavOpen(false)}>
+              <IcX />
+            </button>
+          </div>
           <div className="project-subnav-group">Tower</div>
           <button type="button" className={`project-subnav-item${tab === 'overview' ? ' on' : ''}`} onClick={() => openTab('overview')}>
             <IcChart />
@@ -195,14 +232,10 @@ export default function SubprojectDetailsPage() {
             <ApprovalsPage embedded defaultProjectId={p?.id} defaultSubprojectId={s.id} />
           ) : (
             <>
-              {s.members?.length > 0 && (
-                <div className="card card-pad mb14">
-                  <h3 className="card-title">Assigned members</h3>
-                  <div className="flex mt8" style={{ gap: 6, flexWrap: 'wrap' }}>
-                    {s.members.map((m) => <span key={m.id} className="pill blue">{m.name}</span>)}
-                  </div>
-                </div>
-              )}
+              <AssignedMembersCard
+                members={s.members || []}
+                approvalLevels={s.approval_levels || []}
+              />
               <DetailsView data={data} kind="subproject" />
             </>
           )}

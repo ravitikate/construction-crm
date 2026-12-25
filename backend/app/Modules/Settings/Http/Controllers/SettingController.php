@@ -54,12 +54,22 @@ class SettingController extends Controller
             'meta' => 'nullable|string|max:120',
         ]);
 
+        if ($data['type'] === 'timezone') {
+            $tz = trim((string) ($data['meta'] ?: $data['label']));
+            if (! in_array($tz, \DateTimeZone::listIdentifiers(), true)) {
+                throw ValidationException::withMessages(['meta' => "Invalid timezone identifier: {$tz}. Use an IANA name such as Asia/Kolkata or UTC."]);
+            }
+            $data['meta'] = $tz;
+        }
+
+        $hasActiveTimezone = $data['type'] === 'timezone' && MasterOption::where('type', 'timezone')->where('is_active', true)->exists();
+
         $option = MasterOption::firstOrCreate(
             ['type' => $data['type'], 'label' => $this->label($data['type'], $data)],
             [
                 'value' => $data['value'] ?? null,
                 'meta' => $data['meta'] ?? null,
-                'is_active' => true,
+                'is_active' => $data['type'] === 'timezone' ? ! $hasActiveTimezone : true,
                 'sort_order' => (int) MasterOption::where('type', $data['type'])->max('sort_order') + 1,
             ]
         );
@@ -78,10 +88,20 @@ class SettingController extends Controller
             'sort_order' => 'nullable|integer',
         ]);
         $data['label'] = $this->label($option->type, $data);
+        if ($option->type === 'timezone') {
+            $tz = trim((string) (($data['meta'] ?? $option->meta) ?: $data['label']));
+            if (! in_array($tz, \DateTimeZone::listIdentifiers(), true)) {
+                throw ValidationException::withMessages(['meta' => "Invalid timezone identifier: {$tz}. Use an IANA name such as Asia/Kolkata or UTC."]);
+            }
+            $data['meta'] = $tz;
+        }
         if (MasterOption::where('type', $option->type)->where('label', $data['label'])->whereKeyNot($option->id)->exists()) {
             throw ValidationException::withMessages(['label' => "{$data['label']} is already in this list."]);
         }
         $option->update($data);
+        if ($option->type === 'timezone' && ($data['is_active'] ?? false) === true) {
+            MasterOption::where('type', 'timezone')->whereKeyNot($option->id)->update(['is_active' => false]);
+        }
         return response()->json($option);
     }
 

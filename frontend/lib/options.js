@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { apiGet, apiPost } from '@/lib/api';
+import { setActiveTimezone } from '@/lib/format';
 
 /**
  * Settings-managed dropdown masters (location / unit / gst_rate / retention_rate).
@@ -17,6 +18,8 @@ export async function loadOptions(force = false) {
   if (cache && !force) return cache;
   try {
     cache = await apiGet('/settings/options');
+    const activeTz = cache?.timezone?.[0]?.meta || cache?.timezone?.[0]?.label;
+    if (activeTz) setActiveTimezone(activeTz);
     emit();
   } catch { /* settings module unavailable → dropdowns fall back to plain inputs */ }
   return cache;

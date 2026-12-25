@@ -8,7 +8,7 @@ use App\Models\User;
 
 class BillMessage extends Model
 {
-    protected $fillable = ['abstract_bill_id', 'sender_id', 'body', 'kind'];
+    protected $fillable = ['abstract_bill_id', 'sender_id', 'body', 'kind', 'scope'];
 
     public function abstract(): BelongsTo
     {

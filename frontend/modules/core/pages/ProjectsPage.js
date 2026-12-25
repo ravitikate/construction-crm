@@ -551,7 +551,7 @@ export default function ProjectsPage() {
             <div className="empty"><div className="big">🏗️</div>Select a project on the left to manage its towers</div>
           ) : (
             <>
-              <div className="card-pad flex-between" style={{ borderBottom: '1px solid var(--border)' }}>
+              <div className="card-pad flex-between" style={{ borderBottom: '1px solid var(--border)', flexWrap: 'wrap', gap: 10 }}>
                 <div>
                   <h3 className="card-title">
                     {projectDetailsAllowed
@@ -573,7 +573,7 @@ export default function ProjectsPage() {
               </div>
               <div className="card-pad">
                 {subs.length === 0 ? <div className="empty">No towers yet. Add the first tower to this project.</div> : (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(280px, 100%), 1fr))', gap: 12 }}>
                     {subs.map((s) => (
                       <div key={s.id} className="card card-pad" style={{ boxShadow: 'none', opacity: s.is_active === false ? 0.6 : 1 }}>
                         <div className="flex-between">
@@ -588,7 +588,26 @@ export default function ProjectsPage() {
                         <div className="muted" style={{ fontSize: 12, margin: '4px 0 10px' }}>{s.location || '—'}</div>
                         <div style={{ fontSize: 12.5 }}>
                           <span className="muted" style={{ fontWeight: 600 }}>Members: </span>
-                          {s.members?.length ? s.members.map((m) => <span key={m.id} className="pill blue" style={{ marginRight: 4, marginBottom: 4 }}>{m.name}</span>) : <span className="muted">None assigned</span>}
+                          {s.members?.length ? s.members.map((m) => (
+                            <span key={m.id} className="pill blue" style={{ marginRight: 4, marginBottom: 4 }}>
+                              {m.name}{m.role?.name ? <span style={{ opacity: 0.78, fontWeight: 500 }}> · {m.role.name}</span> : null}
+                            </span>
+                          )) : <span className="muted">None assigned</span>}
+                        </div>
+                        <div style={{ fontSize: 12.5, marginTop: 6 }}>
+                          <span className="muted" style={{ fontWeight: 600 }}>Approval: </span>
+                          {s.approval_levels?.length ? (
+                            <span style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
+                              {s.approval_levels.map((lvl, idx) => (
+                                <span key={`${s.id}-lvl-${lvl.level}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                  <span className="pill amber" style={{ marginBottom: 2 }}>
+                                    L{lvl.level}: {lvl.user_name}{lvl.role ? <span style={{ opacity: 0.8, fontWeight: 500 }}> · {lvl.role}</span> : null}
+                                  </span>
+                                  {idx < s.approval_levels.length - 1 && <span className="muted" style={{ fontSize: 11 }}>→</span>}
+                                </span>
+                              ))}
+                            </span>
+                          ) : <span className="muted">Not configured</span>}
                         </div>
                         <div className="flex mt14" style={{ gap: 6, flexWrap: 'wrap' }}>
                           {subprojectDetailsAllowed

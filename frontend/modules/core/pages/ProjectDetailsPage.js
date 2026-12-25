@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import AppShell from '@/components/AppShell';
 import DetailsView from '@/components/DetailsView';
+import AssignedMembersCard from '@/components/AssignedMembersCard';
 import AddSubprojectModal from '@/components/AddSubprojectModal';
 import BudgetsPage from '@/modules/billing/pages/BudgetsPage';
 import WorkOrdersPage from '@/modules/billing/pages/WorkOrdersPage';
@@ -23,8 +24,10 @@ import {
   IcDoc,
   IcEye,
   IcFlow,
+  IcMenu,
   IcOrder,
   IcTree,
+  IcX,
 } from '@/components/Icons';
 import { apiGet } from '@/lib/api';
 import { useToast, errMsg } from '@/components/Toast';
@@ -44,6 +47,7 @@ export default function ProjectDetailsPage() {
   const [towersOpen, setTowersOpen] = useState(true);
   const [activeTowerId, setActiveTowerId] = useState(null);
   const [showAddTower, setShowAddTower] = useState(false);
+  const [subnavOpen, setSubnavOpen] = useState(false);
   const canViewSubprojects = user?.user_type !== 'vendor' && hasPerm(user, 'subprojects', 'view');
   const billingOn = moduleEnabled('billing', user);
   const purchaseOn = moduleEnabled('purchase', user);
@@ -88,6 +92,7 @@ export default function ProjectDetailsPage() {
     setActiveTowerId(null);
     setTowerData(null);
     setTab(nextTab);
+    setSubnavOpen(false);
     if (nextTab === 'overview') load();
   };
 
@@ -95,11 +100,13 @@ export default function ProjectDetailsPage() {
     setActiveTowerId(Number(towerId));
     setTab(nextTab);
     setTowersOpen(true);
+    setSubnavOpen(false);
     loadTower(towerId);
   };
 
   const openTowerSection = (nextTab) => {
     setTab(nextTab);
+    setSubnavOpen(false);
     if (nextTab === 'overview' && activeTowerId) loadTower(activeTowerId);
   };
 
@@ -172,7 +179,40 @@ export default function ProjectDetailsPage() {
       </div>
 
       <div className="project-workspace">
-        <aside className="project-subnav" aria-label="Project and tower navigation">
+        <button
+          type="button"
+          className="project-subnav-toggle"
+          aria-expanded={subnavOpen}
+          onClick={() => setSubnavOpen(true)}
+        >
+          <span className="toggle-left">
+            <IcMenu />
+            <span>{isTowerMode ? `${activeTower.name} Menu` : 'Project Menu'}</span>
+          </span>
+          <span className="toggle-current">
+            {{
+              overview: isTowerMode ? 'Tower Overview' : 'Overview',
+              subprojects: 'Towers',
+              budgets: 'Budgets',
+              'work-orders': 'Work Orders',
+              'purchase-orders': 'Purchase Orders',
+              abstracts: 'Abstracts',
+              bills: 'Bills',
+              payments: 'Payments',
+              approvers: 'Approvers',
+            }[tab] || 'Overview'}
+          </span>
+        </button>
+
+        {subnavOpen && <div className="project-subnav-backdrop" onClick={() => setSubnavOpen(false)} />}
+
+        <aside className={`project-subnav${subnavOpen ? ' open' : ''}`} aria-label="Project and tower navigation">
+          <div className="project-subnav-mobile-head">
+            <strong>{isTowerMode ? activeTower.name : p.name}</strong>
+            <button type="button" className="close-btn" aria-label="Close menu" onClick={() => setSubnavOpen(false)}>
+              <IcX />
+            </button>
+          </div>
           {isTowerMode && (
             <>
               <div className="project-subnav-active-tower">
@@ -316,14 +356,10 @@ export default function ProjectDetailsPage() {
               <div className="card card-pad" style={{ textAlign: 'center', padding: 40 }}><span className="spinner" /> Loading {activeTower.name}…</div>
             ) : (
               <>
-                {(activeTower.members || []).length > 0 && (
-                  <div className="card card-pad mb14">
-                    <h3 className="card-title">Assigned members</h3>
-                    <div className="flex mt8" style={{ gap: 6, flexWrap: 'wrap' }}>
-                      {activeTower.members.map((m) => <span key={m.id} className="pill blue">{m.name}</span>)}
-                    </div>
-                  </div>
-                )}
+                <AssignedMembersCard
+                  members={towerData?.subproject?.members || activeTower.members || []}
+                  approvalLevels={towerData?.subproject?.approval_levels || []}
+                />
                 <DetailsView data={towerData} kind="subproject" />
               </>
             )

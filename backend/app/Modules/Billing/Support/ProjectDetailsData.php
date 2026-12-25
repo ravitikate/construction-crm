@@ -87,14 +87,16 @@ class ProjectDetailsData
             }
         }
 
-        // Actual = certified amount (basic) on bills across all non-rejected states? Use approved+in_approval
+        // Actual = certified amount (basic) only for fully approved bills (after highest-level Tax Bill approval)
         $billsQuery = AbstractBill::with(['workOrder.vendor:id,name', 'workOrder.subproject:id,name', 'items.workOrderItem:id,wbs_code'])
             ->whereHas('workOrder', fn ($q) => $q->where('project_id', $projectId)->when($subId, fn ($q2) => $q2->where('subproject_id', $subId)))
             ->where('status', '!=', 'rejected');
         $bills = $billsQuery->orderByDesc('id')->get();
 
-        $woIdsCovered = [];
         foreach ($bills as $bill) {
+            if ($bill->status !== 'approved') {
+                continue;
+            }
             foreach ($bill->items as $bit) {
                 $key = $matchHead($bit->workOrderItem?->wbs_code);
                 if ($key !== null) {
@@ -160,8 +162,34 @@ class ProjectDetailsData
             }
         }
 
-        $headRows = array_values($heads);
-        usort($headRows, fn ($a, $b) => strcmp((string) $a['wbs_code'], (string) $b['wbs_code']));
+        if (! $subId) {
+            // Project-level overview combines towers by budget head name without WBS codes.
+            $combined = [];
+            foreach ($heads as $h) {
+                $label = trim((string) ($h['budget_head'] ?: $h['wbs_code']));
+                $key = mb_strtolower($label);
+                if (! isset($combined[$key])) {
+                    $combined[$key] = [
+                        'wbs_code' => null,
+                        'budget_head' => $label,
+                        'type' => $h['type'] ?? null,
+                        'budget_amount' => 0.0,
+                        'committed_wo' => 0.0,
+                        'committed_po' => 0.0,
+                        'actual' => 0.0,
+                    ];
+                }
+                $combined[$key]['budget_amount'] += (float) $h['budget_amount'];
+                $combined[$key]['committed_wo'] += (float) $h['committed_wo'];
+                $combined[$key]['committed_po'] += (float) $h['committed_po'];
+                $combined[$key]['actual'] += (float) $h['actual'];
+            }
+            $headRows = array_values($combined);
+            usort($headRows, fn ($a, $b) => strcasecmp((string) $a['budget_head'], (string) $b['budget_head']));
+        } else {
+            $headRows = array_values($heads);
+            usort($headRows, fn ($a, $b) => strcmp((string) $a['wbs_code'], (string) $b['wbs_code']));
+        }
 
         $totals = [
             'budget' => round(array_sum(array_column($headRows, 'budget_amount')), 2),

@@ -1,12 +1,13 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import AppShell from '@/components/AppShell';
 import MasterList from '@/components/MasterList';
 import Modal from '@/components/Modal';
 import SearchableSelect from '@/components/SearchableSelect';
+import { useExpandableRows, RowToggle } from '@/components/DataTableControls';
 import { apiGet, apiPost, apiPut, apiDelete } from '@/lib/api';
 import { useToast, errMsg } from '@/components/Toast';
 import { loadOptions, useOptions } from '@/lib/options';
@@ -227,6 +228,7 @@ function WbsCodes({ place: { projectId, towerId }, setPlace }) {
   const [btHeads, setBtHeads] = useState({}); // building_type_id -> [budget_head_id]
   const [list, setList] = useState(null); // null until loaded
   const [closed, setClosed] = useState([]); // ids of rows whose sub-codes are hidden
+  const rowExp = useExpandableRows();
   const [top, setTop] = useState({ head: '', code: null, description: '' }); // new top-level code; code null = suggested
   const [draft, setDraft] = useState(null); // sub-code being added, or row being edited: { row?, parent?, code, text, head }
   const [assignModal, setAssignModal] = useState(null); // null | { headIds: number[], search: string, error: string }
@@ -704,11 +706,14 @@ function WbsCodes({ place: { projectId, towerId }, setPlace }) {
             </div>
           )}
           <div className="table-wrap">
-            <table className="tbl">
+            <table className="tbl responsive-tbl wbs-tbl">
               <thead>
                 <tr>
-                  <th>WBS code</th><th>Budget head</th><th>Description</th><th>Used in</th>
-                  <th style={{ width: 120 }}>
+                  <th>WBS code</th>
+                  <th>Budget head</th>
+                  <th className="col-extra">Description</th>
+                  <th className="col-extra">Used in</th>
+                  <th className="col-extra" style={{ width: 120 }}>
                     {parents.length > 0 && <button type="button" className="btn xs" onClick={() => setClosed(anyClosed ? [] : parents)}>{anyClosed ? 'Expand all' : 'Collapse all'}</button>}
                   </th>
                 </tr>
@@ -716,6 +721,7 @@ function WbsCodes({ place: { projectId, towerId }, setPlace }) {
               <tbody>
                 {rows.map((row) => {
                   const editing = row.id === 'new' || draft?.row?.id === row.id;
+                  const open = editing || rowExp.isOpen(row.id);
                   const inUse = row.used_in.length > 0;
                   const lockedTitle = `In use (${row.used_in.join(', ')})`;
                   const isTop = row.id !== 'new' && row.depth === 0;
@@ -723,82 +729,99 @@ function WbsCodes({ place: { projectId, towerId }, setPlace }) {
                   const isUnassignedHead = isTop && row.budget_head_id && !allowedHeadIds.includes(Number(row.budget_head_id));
                   const isOutsideBt = isTop && hasBtMapping && row.budget_head_id && !btMappedHeadIds.includes(Number(row.budget_head_id));
                   const parentRow = row.parent_id ? rowById[row.parent_id] : null;
+                  const descEl = editing ? (
+                    <input ref={draft.parent ? textRef : undefined} autoFocus={!!draft.parent} className="input sm" aria-label="Description"
+                      placeholder={draft.parent ? 'Description of this sub-code *' : 'Description (optional)'} value={draft.text}
+                      onChange={(e) => setDraft({ ...draft, text: e.target.value })} onKeyDown={onDraftKey} />
+                  ) : (
+                    <span className={row.description ? '' : 'muted'}>{row.description || '—'}</span>
+                  );
+                  const usedEl = row.used_in.length > 0
+                    ? <div className="flex" style={{ gap: 5, flexWrap: 'wrap' }}>{row.used_in.map((source) => <span key={source} className="pill gray">{source}</span>)}</div>
+                    : <span className="muted">—</span>;
+                  const actionsEl = (
+                    <div className="flex" style={{ gap: 5, flexWrap: 'wrap' }}>
+                      {editing ? (
+                        <>
+                          <button type="button" className="btn xs primary icon-action" disabled={busy || !draftReady} aria-label="Save" title="Save" onClick={saveDraft}><IcCheck /></button>
+                          <button type="button" className="btn xs icon-action" aria-label="Cancel" title="Cancel" onClick={() => setDraft(null)}><IcX /></button>
+                        </>
+                      ) : (
+                        <>
+                          <button type="button" className="btn xs icon-action" aria-label={`Add sub-code under ${row.code}`} title="Add sub-code" onClick={() => startAdd(row)}><IcPlus /></button>
+                          <button type="button" className="btn xs icon-action" aria-label={`Edit ${row.code}`} title="Edit" onClick={() => startEdit(row)}><IcEdit /></button>
+                          <button type="button" className="btn xs danger icon-action" disabled={busy || inUse} aria-label={`Delete ${row.code}`} title={inUse ? lockedTitle : 'Delete'} onClick={() => del(row)}><IcTrash /></button>
+                        </>
+                      )}
+                    </div>
+                  );
                   return (
-                    <tr key={row.id}>
-                      <td>
-                        <div className="flex" style={{ gap: 4, paddingLeft: row.depth * INDENT }}>
-                          {parents.includes(row.id) ? (
-                            <button type="button" className="btn xs ghost icon-action" aria-expanded={!closed.includes(row.id)} aria-label={`Codes below ${row.code}`} onClick={() => toggle(row.id)}>
-                              <IcChevron style={{ transform: closed.includes(row.id) ? 'none' : 'rotate(90deg)' }} />
-                            </button>
-                          ) : <span style={{ flex: '0 0 28px' }} />}
+                    <Fragment key={row.id}>
+                      <tr className={open ? 'row-expanded' : undefined}>
+                        <td>
+                          <div className="row-primary-cell" style={{ paddingLeft: row.depth ? Math.min(row.depth * 14, 28) : 0 }}>
+                            {!editing && <RowToggle open={open} onClick={() => rowExp.toggle(row.id)} label={row.code} />}
+                            {parents.includes(row.id) ? (
+                              <button type="button" className="btn xs ghost icon-action" aria-expanded={!closed.includes(row.id)} aria-label={`Codes below ${row.code}`} onClick={() => toggle(row.id)}>
+                                <IcChevron style={{ transform: closed.includes(row.id) ? 'none' : 'rotate(90deg)' }} />
+                              </button>
+                            ) : null}
+                            {editing ? (
+                              <div className="flex" style={{ gap: 4, flex: 1, minWidth: 0 }}>
+                                {draft.parent && <span className="mono muted" style={{ whiteSpace: 'nowrap' }}>{draft.parent.code}.</span>}
+                                <input className="input sm mono" style={{ width: draft.parent ? 64 : '100%', maxWidth: 190 }} aria-label="WBS code" value={draftCode} disabled={inUse} title={inUse ? lockedTitle : undefined}
+                                  onChange={(e) => setDraft({ ...draft, code: e.target.value })} onKeyDown={onDraftKey} />
+                              </div>
+                            ) : <span className={`mono row-primary-link${row.depth ? '' : ' strong'}`}>{row.code}</span>}
+                          </div>
+                        </td>
+                        <td className={row.depth ? 'muted' : 'strong'}>
                           {editing ? (
-                            <>
-                              {draft.parent && <span className="mono muted" style={{ whiteSpace: 'nowrap' }}>{draft.parent.code}.</span>}
-                              <input className="input sm mono" style={{ width: draft.parent ? 64 : 190 }} aria-label="WBS code" value={draftCode} disabled={inUse} title={inUse ? lockedTitle : undefined}
-                                onChange={(e) => setDraft({ ...draft, code: e.target.value })} onKeyDown={onDraftKey} />
-                            </>
-                          ) : <span className={`mono${row.depth ? '' : ' strong'}`} style={{ whiteSpace: 'nowrap' }}>{row.code}</span>}
-                        </div>
-                      </td>
-                      <td className={row.depth ? 'muted' : 'strong'} style={{ minWidth: 180 }}>
-                        {editing ? (
-                          draft.parent ? (
-                            <span className="muted" style={{ fontSize: 12.5 }}>Under {draft.parent.code}</span>
+                            draft.parent ? (
+                              <span className="muted" style={{ fontSize: 12.5 }}>Under {draft.parent.code}</span>
+                            ) : (
+                              <SearchableSelect className="input sm" aria-label="Budget head" value={draft.head}
+                                onChange={(e) => setDraft({ ...draft, head: e.target.value })}>
+                                <option value="">Choose a head…</option>
+                                {(assignedHeads.some((h) => Number(h.id) === Number(row.budget_head_id)) ? assignedHeads : [...assignedHeads, { id: row.budget_head_id, label: row.head }]).map((h) => {
+                                  const usedByOther = (codesByHead[Number(h.id)] || []).find((c) => c.id !== row.id);
+                                  return (
+                                    <option key={h.id} value={h.id} disabled={!!usedByOther}>
+                                      {usedByOther ? `${h.label} (used by ${usedByOther.code})` : h.label}
+                                    </option>
+                                  );
+                                })}
+                              </SearchableSelect>
+                            )
                           ) : (
-                            <SearchableSelect className="input sm" aria-label="Budget head" value={draft.head}
-                              onChange={(e) => setDraft({ ...draft, head: e.target.value })}>
-                              <option value="">Choose a head…</option>
-                              {(assignedHeads.some((h) => Number(h.id) === Number(row.budget_head_id)) ? assignedHeads : [...assignedHeads, { id: row.budget_head_id, label: row.head }]).map((h) => {
-                                const usedByOther = (codesByHead[Number(h.id)] || []).find((c) => c.id !== row.id);
-                                return (
-                                  <option key={h.id} value={h.id} disabled={!!usedByOther}>
-                                    {usedByOther ? `${h.label} (used by ${usedByOther.code})` : h.label}
-                                  </option>
-                                );
-                              })}
-                            </SearchableSelect>
-                          )
-                        ) : (
-                          row.depth === 0 ? (
-                            <div className="flex" style={{ gap: 6, flexWrap: 'wrap' }}>
-                              <span>{row.head || headLabelById(row.budget_head_id)}</span>
-                              {isDupHead && <span className="pill red" title="Another top-level WBS code already uses this budget head">Duplicate head</span>}
-                              {isUnassignedHead && <span className="pill red" title="This budget head is not assigned to this tower">Not assigned</span>}
-                              {isOutsideBt && <span className="pill amber" title={`Not mapped to ${towerBtName}`}>Not in {towerBtName}</span>}
-                            </div>
-                          ) : (
-                            <span style={{ fontSize: 12.5 }}>{parentRow ? `↳ ${parentRow.code}` : '—'}</span>
-                          )
-                        )}
-                      </td>
-                      <td style={{ minWidth: 200 }}>
-                        {editing ? (
-                          <input ref={draft.parent ? textRef : undefined} autoFocus={!!draft.parent} className="input sm" aria-label="Description"
-                            placeholder={draft.parent ? 'Description of this sub-code *' : 'Description (optional)'} value={draft.text}
-                            onChange={(e) => setDraft({ ...draft, text: e.target.value })} onKeyDown={onDraftKey} />
-                        ) : (
-                          <span className={row.description ? '' : 'muted'}>{row.description || '—'}</span>
-                        )}
-                      </td>
-                      <td><div className="flex" style={{ gap: 5 }}>{row.used_in.map((source) => <span key={source} className="pill gray">{source}</span>)}</div></td>
-                      <td>
-                        <div className="flex" style={{ gap: 5 }}>
-                          {editing ? (
-                            <>
-                              <button type="button" className="btn xs primary icon-action" disabled={busy || !draftReady} aria-label="Save" title="Save" onClick={saveDraft}><IcCheck /></button>
-                              <button type="button" className="btn xs icon-action" aria-label="Cancel" title="Cancel" onClick={() => setDraft(null)}><IcX /></button>
-                            </>
-                          ) : (
-                            <>
-                              <button type="button" className="btn xs icon-action" aria-label={`Add sub-code under ${row.code}`} title="Add sub-code" onClick={() => startAdd(row)}><IcPlus /></button>
-                              <button type="button" className="btn xs icon-action" aria-label={`Edit ${row.code}`} title="Edit" onClick={() => startEdit(row)}><IcEdit /></button>
-                              <button type="button" className="btn xs danger icon-action" disabled={busy || inUse} aria-label={`Delete ${row.code}`} title={inUse ? lockedTitle : 'Delete'} onClick={() => del(row)}><IcTrash /></button>
-                            </>
+                            row.depth === 0 ? (
+                              <div className="flex" style={{ gap: 6, flexWrap: 'wrap' }}>
+                                <span>{row.head || headLabelById(row.budget_head_id)}</span>
+                                {isDupHead && <span className="pill red" title="Another top-level WBS code already uses this budget head">Duplicate head</span>}
+                                {isUnassignedHead && <span className="pill red" title="This budget head is not assigned to this tower">Not assigned</span>}
+                                {isOutsideBt && <span className="pill amber" title={`Not mapped to ${towerBtName}`}>Not in {towerBtName}</span>}
+                              </div>
+                            ) : (
+                              <span style={{ fontSize: 12.5 }}>{parentRow ? `↳ ${parentRow.code}` : '—'}</span>
+                            )
                           )}
-                        </div>
-                      </td>
-                    </tr>
+                        </td>
+                        <td className="col-extra" style={{ minWidth: 200 }}>{descEl}</td>
+                        <td className="col-extra">{usedEl}</td>
+                        <td className="col-extra">{actionsEl}</td>
+                      </tr>
+                      {open && (
+                        <tr className="row-detail">
+                          <td colSpan={5}>
+                            <div className="row-detail-grid">
+                              <div className="row-detail-item span-2"><span>Description</span>{descEl}</div>
+                              <div className="row-detail-item"><span>Used in</span>{usedEl}</div>
+                              <div className="row-detail-item"><span>Actions</span>{actionsEl}</div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   );
                 })}
                 {list && rows.length === 0 && <tr><td colSpan={5}><div className="empty">No WBS codes for {towerName} yet. Choose a head and a code above to add the first one.</div></td></tr>}

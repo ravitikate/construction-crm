@@ -12,7 +12,10 @@ class BillingCompanyController extends Controller
 {
     public function index(Request $request)
     {
-        $q = BillingCompany::with('client:id,name')->orderBy('name')->orderBy('id');
+        $q = BillingCompany::with('client:id,name', 'loginUser:id,name,username,email,phone,billing_company_id')->orderBy('name')->orderBy('id');
+        if ($request->filled('client_id')) {
+            $q->where('client_id', $request->client_id);
+        }
         if ($request->filled('search')) {
             $search = $request->search;
             $q->where('name', 'like', "%{$search}%");
@@ -58,6 +61,11 @@ class BillingCompanyController extends Controller
 
     public function update(Request $request, BillingCompany $billingCompany)
     {
+        $loginUser = $billingCompany->loginUser()->first();
+        $usernameRule = $loginUser
+            ? 'nullable|string|max:60|unique:users,username,'.$loginUser->id
+            : 'nullable|string|max:60|unique:users,username';
+
         $data = $request->validate([
             'name' => 'required|string|max:255',
             'client_id' => 'nullable|exists:clients,id',
@@ -65,9 +73,43 @@ class BillingCompanyController extends Controller
             'phone' => 'nullable|string|max:30',
             'gstin' => 'nullable|string|max:30',
             'address' => 'nullable|string',
+            'username' => $usernameRule,
+            'password' => 'nullable|string|min:6',
         ]);
         $billingCompany->update($data);
-        return response()->json($billingCompany->load('client:id,name'));
+
+        $hasUsername = ! empty($data['username']);
+        $hasPassword = ! empty($data['password']);
+        if ($loginUser) {
+            $userUpdates = [
+                'name' => $data['name'],
+                'email' => $data['email'] ?? null,
+                'phone' => $data['phone'] ?? null,
+                'client_id' => $data['client_id'] ?? null,
+            ];
+            if ($hasUsername) {
+                $userUpdates['username'] = $data['username'];
+            }
+            if ($hasPassword) {
+                $userUpdates['password'] = Hash::make($data['password']);
+            }
+            $loginUser->update($userUpdates);
+        } elseif ($hasUsername && $hasPassword) {
+            User::create([
+                'name' => $data['name'],
+                'username' => $data['username'],
+                'email' => $data['email'] ?? null,
+                'phone' => $data['phone'] ?? null,
+                'password' => Hash::make($data['password']),
+                'user_type' => 'billing_company',
+                'billing_company_id' => $billingCompany->id,
+                'client_id' => $data['client_id'] ?? null,
+            ]);
+        } elseif ($hasUsername || $hasPassword) {
+            return response()->json(['message' => 'Enter both username and password to create a login account.'], 422);
+        }
+
+        return response()->json($billingCompany->load('client:id,name', 'loginUser:id,name,username,email,phone,billing_company_id'));
     }
 
     public function destroy(BillingCompany $billingCompany)

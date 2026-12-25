@@ -1,12 +1,13 @@
 'use client';
 import SearchableSelect from '@/components/SearchableSelect';
 
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { Fragment, useEffect, useState, useCallback, useRef } from 'react';
 import AppShell from '@/components/AppShell';
 import PaginationControls from '@/components/PaginationControls';
 import Modal from '@/components/Modal';
 import Link from 'next/link';
 import EntityDetailsLink from '@/components/EntityDetailsLink';
+import { useExpandableRows, RowToggle } from '@/components/DataTableControls';
 import { api, apiGet, apiPost, apiPut, apiPatch, apiDelete } from '@/lib/api';
 import { useAuth, hasPerm } from '@/lib/auth';
 import { useToast, errMsg } from '@/components/Toast';
@@ -23,6 +24,7 @@ const emptyItem = () => ({ budget_head: '', wbs_code: null, amount: 0, type: '' 
 export default function BudgetsPage({ embedded = false, defaultProjectId = '', defaultSubprojectId = '', readOnly = false } = {}) {
   const { user } = useAuth();
   const toast = useToast();
+  const rowExp = useExpandableRows();
   const options = useOptions();
   const [budgets, setBudgets] = useState([]);
   const [meta, setMeta] = useState(null);
@@ -274,35 +276,72 @@ export default function BudgetsPage({ embedded = false, defaultProjectId = '', d
 
       <div className="card">
         <div className="table-wrap">
-          <table className="tbl">
-            <thead><tr><th>#</th><th>Project</th><th>Sub Project</th><th className="num">Budget Amount</th><th className="num">Committed</th><th className="num">Paid</th><th>Status</th><th>Actions</th></tr></thead>
+          <table className="tbl responsive-tbl">
+            <thead>
+              <tr>
+                <th className="col-extra">#</th>
+                <th>Project</th>
+                <th className="col-extra">Sub Project</th>
+                <th className="num">Budget Amount</th>
+                <th className="num col-extra">Committed</th>
+                <th className="num col-extra">Paid</th>
+                <th className="col-extra">Status</th>
+                <th className="col-extra">Actions</th>
+              </tr>
+            </thead>
             <tbody>
-              {filtered.map((b, i) => (
-                <tr key={b.id}>
-                  <td className="muted">{(page - 1) * (meta?.per_page || 50) + i + 1}</td>
-                  <td><EntityDetailsLink entity="project" className="hl-link" href={`/projects/${b.project?.id}`}>{b.project?.name}</EntityDetailsLink></td>
-                  <td>{b.subproject?.id ? <EntityDetailsLink entity="subproject" className="hl-link" href={`/subprojects/${b.subproject.id}`}>{b.subproject.name}</EntityDetailsLink> : '—'}</td>
-                  <td className="num strong">{inr(b.total_amount)}<div className="muted" style={{ fontSize: 11, fontWeight: 400 }}>{b.items_count} items</div></td>
-                  <td className="num">{inr(b.committed_amount)}</td>
-                  <td className="num">{inr(b.paid_amount)}</td>
-                  <td>
-                    {b.status === 'validated'
-                      ? <span className="pill green" title="Active budget"><IcCheckCircle /> Active</span>
-                      : b.status === 'superseded'
-                        ? <span className="pill" title="Historical budget">Superseded</span>
-                        : <span className="pill amber" title="Draft budget"><IcAlert /> Draft</span>}
-                  </td>
-                  <td>
-                    <div className="flex" style={{ gap: 5 }}>
-                      <button className="btn xs icon-action" aria-label="View budget" title="View budget details" onClick={() => openDetail(b)}><IcEye /></button>
-                      {!readOnly && can('edit') && b.status === 'draft' && <button className="btn xs icon-action" aria-label="Edit budget" title="Edit budget" onClick={() => openEdit(b)}><IcEdit /></button>}
-                      {!readOnly && can('validate') && b.status === 'draft' && <button className="btn xs green icon-action" aria-label="Validate budget" title="Validate budget" onClick={() => setStatus(b, 'validated')}><IcCheckCircle /></button>}
-                      {!readOnly && can('validate') && b.status === 'validated' && <button className="btn xs icon-action" aria-label="Move budget to draft" title="Move back to draft" onClick={() => setStatus(b, 'draft')}><IcUndo /></button>}
-                      {!readOnly && can('delete') && b.status === 'draft' && <button className="btn xs danger icon-action" aria-label="Delete budget" title="Delete budget" onClick={() => del(b)}><IcTrash /></button>}
-                    </div>
-                  </td>
-                </tr>
-              ))}
+              {filtered.map((b, i) => {
+                const open = rowExp.isOpen(b.id);
+                const statusBadge = b.status === 'validated'
+                  ? <span className="pill green" title="Active budget"><IcCheckCircle /> Active</span>
+                  : b.status === 'superseded'
+                    ? <span className="pill" title="Historical budget">Superseded</span>
+                    : <span className="pill amber" title="Draft budget"><IcAlert /> Draft</span>;
+                const actions = (
+                  <div className="flex" style={{ gap: 5, flexWrap: 'wrap' }}>
+                    <button className="btn xs icon-action" aria-label="View budget" title="View budget details" onClick={() => openDetail(b)}><IcEye /></button>
+                    {!readOnly && can('edit') && b.status === 'draft' && <button className="btn xs icon-action" aria-label="Edit budget" title="Edit budget" onClick={() => openEdit(b)}><IcEdit /></button>}
+                    {!readOnly && can('validate') && b.status === 'draft' && <button className="btn xs green icon-action" aria-label="Validate budget" title="Validate budget" onClick={() => setStatus(b, 'validated')}><IcCheckCircle /></button>}
+                    {!readOnly && can('validate') && b.status === 'validated' && <button className="btn xs icon-action" aria-label="Move budget to draft" title="Move back to draft" onClick={() => setStatus(b, 'draft')}><IcUndo /></button>}
+                    {!readOnly && can('delete') && b.status === 'draft' && <button className="btn xs danger icon-action" aria-label="Delete budget" title="Delete budget" onClick={() => del(b)}><IcTrash /></button>}
+                  </div>
+                );
+                return (
+                  <Fragment key={b.id}>
+                    <tr className={open ? 'row-expanded' : undefined}>
+                      <td className="muted col-extra">{(page - 1) * (meta?.per_page || 50) + i + 1}</td>
+                      <td>
+                        <div className="row-primary-cell">
+                          <RowToggle open={open} onClick={() => rowExp.toggle(b.id)} label={b.project?.name || 'budget'} />
+                          <div className="row-primary-link">
+                            <EntityDetailsLink entity="project" className="hl-link" href={`/projects/${b.project?.id}`}>{b.project?.name}</EntityDetailsLink>
+                            {b.subproject?.name && <div className="muted" style={{ fontSize: 11 }}>{b.subproject.name}</div>}
+                          </div>
+                        </div>
+                      </td>
+                      <td className="col-extra">{b.subproject?.id ? <EntityDetailsLink entity="subproject" className="hl-link" href={`/subprojects/${b.subproject.id}`}>{b.subproject.name}</EntityDetailsLink> : '—'}</td>
+                      <td className="num strong">{inr(b.total_amount)}<div className="muted" style={{ fontSize: 11, fontWeight: 400 }}>{b.items_count} items</div></td>
+                      <td className="num col-extra">{inr(b.committed_amount)}</td>
+                      <td className="num col-extra">{inr(b.paid_amount)}</td>
+                      <td className="col-extra">{statusBadge}</td>
+                      <td className="col-extra">{actions}</td>
+                    </tr>
+                    {open && (
+                      <tr className="row-detail">
+                        <td colSpan={8}>
+                          <div className="row-detail-grid">
+                            <div className="row-detail-item"><span>Sub Project</span><b>{b.subproject?.id ? <EntityDetailsLink entity="subproject" className="hl-link" href={`/subprojects/${b.subproject.id}`}>{b.subproject.name}</EntityDetailsLink> : '—'}</b></div>
+                            <div className="row-detail-item"><span>Status</span><span>{statusBadge}</span></div>
+                            <div className="row-detail-item"><span>Committed</span><b>{inr(b.committed_amount)}</b></div>
+                            <div className="row-detail-item"><span>Paid</span><b>{inr(b.paid_amount)}</b></div>
+                            <div className="row-detail-item span-2"><span>Actions</span>{actions}</div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
               {filtered.length === 0 && <tr><td colSpan={8}><div className="empty"><div className="big">📊</div>No budgets yet. Create one manually or upload an Excel sheet.</div></td></tr>}
             </tbody>
           </table>

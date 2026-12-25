@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { Fragment, useEffect, useState, useCallback } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import AppShell from '@/components/AppShell';
 import Modal from '@/components/Modal';
 import EntityDetailsLink from '@/components/EntityDetailsLink';
+import { useExpandableRows, RowToggle } from '@/components/DataTableControls';
 import { IcDownload, IcEye } from '@/components/Icons';
 import { apiGet, apiPost, apiPostForm } from '@/lib/api';
 import { hasPerm, useAuth } from '@/lib/auth';
@@ -12,6 +13,7 @@ import { useToast, errMsg } from '@/components/Toast';
 import { inr, fmtDate, statusLabel } from '@/lib/format';
 import DocumentUploadField from '@/components/DocumentUploadField';
 import { appendDocuments } from '@/lib/documents';
+import DateExtensionCard, { isOrderExpectedExpired } from '@/components/DateExtensionCard';
 
 const STATUS_PILL = { draft: 'gray', in_approval: 'amber', approved: 'green', rejected: 'red' };
 
@@ -22,6 +24,9 @@ export default function WorkOrderDetailPage() {
   const printMode = search?.get('print') === '1';
   const { user } = useAuth();
   const toast = useToast();
+  const boqExp = useExpandableRows();
+  const wbsExp = useExpandableRows();
+  const absExp = useExpandableRows();
   const [wo, setWo] = useState(null);
   const [qtys, setQtys] = useState({});
   const [documents, setDocuments] = useState([]);
@@ -147,18 +152,28 @@ export default function WorkOrderDetailPage() {
       </div>
 
       <div className="card card-pad mb14">
-        <div className="form-grid">
-          <div><div className="hint">Category</div><b style={{ textTransform: 'capitalize' }}>{wo.category} — {(wo.category_type || '').replace('_', ' + ')}</b></div>
-          <div><div className="hint">Billing Company</div><b>{wo.billing_company?.name || '—'}</b></div>
+        <div className="detail-kv-grid">
+          <div className="span-2"><div className="hint">Category</div><b style={{ textTransform: 'capitalize' }}>{wo.category} — {(wo.category_type || '').replace('_', ' + ')}</b></div>
+          <div><div className="hint">WO Value</div><b>{inr(wo.total_amount)}</b></div>
+          <div className="span-2"><div className="hint">Billing Company</div><b>{wo.billing_company?.name || '—'}</b></div>
+          <div><div className="hint">Min Billing Limit</div><b>{inr(wo.min_billing_limit)}</b></div>
           <div><div className="hint">Order Date</div><b>{fmtDate(wo.order_date)}</b></div>
           <div><div className="hint">Expected Date</div><b>{fmtDate(wo.expected_date)}</b></div>
           <div><div className="hint">Billing Cycle</div><b>{wo.billing_cycle || '—'}</b></div>
           <div><div className="hint">Payment Duration</div><b>{wo.payment_duration || '—'}</b></div>
           <div><div className="hint">Reference No.</div><b>{wo.reference_number || '—'}</b></div>
-          <div><div className="hint">Min Billing Limit</div><b>{inr(wo.min_billing_limit)}</b></div>
-          <div><div className="hint">WO Value</div><b>{inr(wo.total_amount)}</b></div>
         </div>
       </div>
+
+      <DateExtensionCard
+        orderType="work_order"
+        orderId={wo.id}
+        orderNumber={wo.order_number}
+        expectedDate={wo.expected_date}
+        status={wo.status}
+        canReview={!isVendor && (user?.is_admin || hasPerm(user, 'work_orders', 'validate') || hasPerm(user, 'work_orders', 'edit'))}
+        onExtended={load}
+      />
 
       {!isVendor && (
         <div className="card mb14 print-area">
@@ -177,7 +192,7 @@ export default function WorkOrderDetailPage() {
           </div>
           {budgetWbsSummary.length > 0 ? (
             <div className="table-wrap">
-              <table className="tbl wo-budget-table">
+              <table className="tbl wo-budget-table responsive-tbl">
                 <colgroup>
                   <col style={{ width: '18%' }} />
                   <col style={{ width: '16%' }} />
@@ -189,32 +204,54 @@ export default function WorkOrderDetailPage() {
                 <thead>
                   <tr>
                     <th>Budget WBS Head</th>
-                    <th className="num">Budget Amount</th>
-                    <th className="num">Committed Before This WO</th>
-                    <th className="num">This Work Order</th>
+                    <th className="num col-extra">Budget Amount</th>
+                    <th className="num col-extra">Committed Before This WO</th>
+                    <th className="num col-extra">This Work Order</th>
                     <th className="num">Balance After This WO</th>
-                    <th>Status</th>
+                    <th className="col-extra">Status</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {budgetWbsSummary.map((row) => (
-                    <tr key={row.wbs_code}>
-                      <td className="mono strong">{row.wbs_code}</td>
-                      <td className="num">{inr(row.budget_amount)}</td>
-                      <td className="num">{inr(row.committed_amount)}</td>
-                      <td className="num">{inr(row.work_order_amount)}</td>
-                      <td className={`num strong ${row.within_budget ? '' : 'wbs-validation-error'}`}>
-                        {row.balance_amount >= 0
-                          ? `${inr(row.balance_amount)} remaining`
-                          : `Exceeded by ${inr(Math.abs(row.balance_amount))}`}
-                      </td>
-                      <td>
-                        <span className={`pill ${row.within_budget ? 'green' : 'red'}`}>
-                          {row.within_budget ? 'Within budget' : 'Over budget'}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
+                  {budgetWbsSummary.map((row) => {
+                    const open = wbsExp.isOpen(row.wbs_code);
+                    return (
+                      <Fragment key={row.wbs_code}>
+                        <tr className={open ? 'row-expanded' : undefined}>
+                          <td className="mono strong">
+                            <div className="row-primary-cell">
+                              <RowToggle open={open} onClick={() => wbsExp.toggle(row.wbs_code)} label={row.wbs_code} />
+                              <span>{row.wbs_code}</span>
+                            </div>
+                          </td>
+                          <td className="num col-extra">{inr(row.budget_amount)}</td>
+                          <td className="num col-extra">{inr(row.committed_amount)}</td>
+                          <td className="num col-extra">{inr(row.work_order_amount)}</td>
+                          <td className={`num strong ${row.within_budget ? '' : 'wbs-validation-error'}`}>
+                            {row.balance_amount >= 0
+                              ? `${inr(row.balance_amount)} remaining`
+                              : `Exceeded by ${inr(Math.abs(row.balance_amount))}`}
+                          </td>
+                          <td className="col-extra">
+                            <span className={`pill ${row.within_budget ? 'green' : 'red'}`}>
+                              {row.within_budget ? 'Within budget' : 'Over budget'}
+                            </span>
+                          </td>
+                        </tr>
+                        {open && (
+                          <tr className="row-detail">
+                            <td colSpan={6}>
+                              <div className="row-detail-grid">
+                                <div className="row-detail-item"><span>Budget Amount</span><b>{inr(row.budget_amount)}</b></div>
+                                <div className="row-detail-item"><span>Committed Before</span><b>{inr(row.committed_amount)}</b></div>
+                                <div className="row-detail-item"><span>This Work Order</span><b>{inr(row.work_order_amount)}</b></div>
+                                <div className="row-detail-item"><span>Status</span><span className={`pill ${row.within_budget ? 'green' : 'red'}`}>{row.within_budget ? 'Within budget' : 'Over budget'}</span></div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -226,11 +263,11 @@ export default function WorkOrderDetailPage() {
 
       <div className="card">
         <div className="card-pad" style={{ paddingBottom: 6 }}>
-          <h3 className="card-title">{isVendor ? (wo.status === 'closed' ? 'Work Order Closed' : 'Create Abstract — enter quantities executed') : 'BOQ Items'}</h3>
-          <div className="card-sub">{isVendor && wo.status === 'closed' ? 'This work order is closed. New abstracts cannot be created.' : 'Quantity entered is checked against the remaining BOQ quantity (approved + pending bills considered)'}</div>
+          <h3 className="card-title">{isVendor ? (wo.status === 'closed' ? 'Work Order Closed' : isOrderExpectedExpired(wo.expected_date) ? 'Expected Date Expired' : 'Create Abstract — enter quantities executed') : 'BOQ Items'}</h3>
+          <div className="card-sub">{isVendor && wo.status === 'closed' ? 'This work order is closed. New abstracts cannot be created.' : isVendor && isOrderExpectedExpired(wo.expected_date) ? 'This work order has passed its expected date. Request a date extension above and get it approved before creating a new abstract.' : 'Quantity entered is checked against the remaining BOQ quantity (approved + pending bills considered)'}</div>
         </div>
         <div className="table-wrap">
-          <table className="tbl wo-boq-table">
+          <table className="tbl wo-boq-table responsive-tbl">
             <colgroup>
               <col style={{ width: '19%' }} />
               <col style={{ width: '10%' }} />
@@ -246,9 +283,17 @@ export default function WorkOrderDetailPage() {
             </colgroup>
             <thead>
               <tr>
-                <th>Description</th><th>WBS</th>
-                <th className="num">BOQ Qty</th><th className="num">Approved</th><th className="num">Pending</th><th className="num">Remaining</th>
-                <th style={{ width: 110 }}>Quantity</th><th className="num">Unit Price</th><th className="num">GST %</th><th className="num">Basic Amount</th><th className="num">Total</th>
+                <th>Description</th>
+                <th className="col-extra">WBS</th>
+                <th className="num col-extra">BOQ Qty</th>
+                <th className="num col-extra">Approved</th>
+                <th className="num col-extra">Pending</th>
+                <th className="num col-extra">Remaining</th>
+                <th className="col-qty" style={{ width: 110 }}>Quantity</th>
+                <th className="num col-extra">Unit Price</th>
+                <th className="num col-extra">GST %</th>
+                <th className="num col-extra">Basic Amount</th>
+                <th className="num">Total</th>
               </tr>
             </thead>
             <tbody>
@@ -257,27 +302,54 @@ export default function WorkOrderDetailPage() {
                 const basic = q * Number(it.rate);
                 const total = basic + (basic * Number(it.gst_percent)) / 100;
                 const over = q > it.remaining_qty + 0.0001;
+                const open = boqExp.isOpen(it.id);
+                const qtyInput = (
+                  <>
+                    <input className="input sm" type="number" min="0" step="0.001" placeholder="0"
+                      disabled={!isVendor || wo.status !== 'validated' || it.remaining_qty <= 0}
+                      style={over ? { borderColor: 'var(--red)', background: 'var(--red-soft)' } : {}}
+                      value={qtys[it.id] ?? ''}
+                      onChange={(e) => setQtys({ ...qtys, [it.id]: e.target.value })} />
+                    {over && <div style={{ color: 'var(--red)', fontSize: 11 }}>max {it.remaining_qty}</div>}
+                  </>
+                );
                 return (
-                  <tr key={it.id} style={{ opacity: it.remaining_qty <= 0 ? 0.45 : 1 }}>
-                    <td style={{ maxWidth: 320 }}><span className="strong">{it.description}</span></td>
-                    <td className="mono">{it.wbs_code || '—'}</td>
-                    <td className="num">{Number(it.quantity).toLocaleString()} <span className="muted">({it.unit})</span></td>
-                    <td className="num" style={{ color: 'var(--green)' }}>{it.approved_qty}</td>
-                    <td className="num" style={{ color: 'var(--amber)' }}>{it.pending_qty}</td>
-                    <td className="num strong">{it.remaining_qty}</td>
-                    <td>
-                      <input className="input sm" type="number" min="0" step="0.001" placeholder="0"
-                        disabled={!isVendor || wo.status !== 'validated' || it.remaining_qty <= 0}
-                        style={over ? { borderColor: 'var(--red)', background: 'var(--red-soft)' } : {}}
-                        value={qtys[it.id] ?? ''}
-                        onChange={(e) => setQtys({ ...qtys, [it.id]: e.target.value })} />
-                      {over && <div style={{ color: 'var(--red)', fontSize: 11 }}>max {it.remaining_qty}</div>}
-                    </td>
-                    <td className="num">{inr(it.rate, false)} <span className="muted">({it.unit})</span></td>
-                    <td className="num">{Number(it.gst_percent)}%</td>
-                    <td className="num">{inr(basic, false)}</td>
-                    <td className="num strong">{inr(total, false)}</td>
-                  </tr>
+                  <Fragment key={it.id}>
+                    <tr className={open ? 'row-expanded' : undefined} style={{ opacity: it.remaining_qty <= 0 ? 0.45 : 1 }}>
+                      <td>
+                        <div className="row-primary-cell">
+                          <RowToggle open={open} onClick={() => boqExp.toggle(it.id)} label={it.description || 'BOQ item'} />
+                          <span className="strong row-primary-link">{it.description}</span>
+                        </div>
+                      </td>
+                      <td className="mono col-extra">{it.wbs_code || '—'}</td>
+                      <td className="num col-extra">{Number(it.quantity).toLocaleString()} <span className="muted">({it.unit})</span></td>
+                      <td className="num col-extra" style={{ color: 'var(--green)' }}>{it.approved_qty}</td>
+                      <td className="num col-extra" style={{ color: 'var(--amber)' }}>{it.pending_qty}</td>
+                      <td className="num strong col-extra">{it.remaining_qty}</td>
+                      <td className="col-qty">{qtyInput}</td>
+                      <td className="num col-extra">{inr(it.rate, false)} <span className="muted">({it.unit})</span></td>
+                      <td className="num col-extra">{Number(it.gst_percent)}%</td>
+                      <td className="num col-extra">{inr(basic, false)}</td>
+                      <td className="num strong">{inr(total, false)}</td>
+                    </tr>
+                    {open && (
+                      <tr className="row-detail">
+                        <td colSpan={11}>
+                          <div className="row-detail-grid">
+                            <div className="row-detail-item"><span>WBS</span><b className="mono">{it.wbs_code || '—'}</b></div>
+                            <div className="row-detail-item"><span>BOQ Qty</span><b>{Number(it.quantity).toLocaleString()} {it.unit ? `(${it.unit})` : ''}</b></div>
+                            <div className="row-detail-item"><span>Approved</span><b style={{ color: 'var(--green)' }}>{it.approved_qty}</b></div>
+                            <div className="row-detail-item"><span>Pending</span><b style={{ color: 'var(--amber)' }}>{it.pending_qty}</b></div>
+                            <div className="row-detail-item"><span>Remaining</span><b>{it.remaining_qty}</b></div>
+                            <div className="row-detail-item"><span>Unit Price</span><b>{inr(it.rate, false)} {it.unit ? `(${it.unit})` : ''}</b></div>
+                            <div className="row-detail-item"><span>GST %</span><b>{Number(it.gst_percent)}%</b></div>
+                            <div className="row-detail-item"><span>Basic Amount</span><b>{inr(basic, false)}</b></div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 );
               })}
             </tbody>
@@ -289,7 +361,7 @@ export default function WorkOrderDetailPage() {
           </div>
         )}
         {isVendor && wo.status === 'validated' && (
-          <div className="card-pad flex-between" style={{ borderTop: '1px solid var(--border)', background: '#fbfcfe', borderRadius: '0 0 8px 8px' }}>
+          <div className="card-pad flex-between" style={{ borderTop: '1px solid var(--border)', background: 'var(--surface-subtle)', borderRadius: '0 0 8px 8px', flexWrap: 'wrap', gap: 12 }}>
             <div className="muted">
               Enter the quantity executed this period. Retention & GST are applied automatically.
               {Number(wo.min_billing_limit) > 0 && (
@@ -303,8 +375,8 @@ export default function WorkOrderDetailPage() {
             <div style={{ textAlign: 'right' }}>
               <div className="muted" style={{ fontSize: 12.5 }}>Basic {inr(calc.amount)} • GST {inr(calc.gst)} • Retention −{inr(calc.ret)}</div>
               <div style={{ fontSize: 17, fontWeight: 800 }}>Gross: {inr(gross)}</div>
-              <button className="btn primary mt8" disabled={busy || calc.count === 0} onClick={submitBill}>
-                {busy ? <span className="spinner" /> : 'Create Abstract'}
+              <button className="btn primary mt8" disabled={busy || calc.count === 0 || isOrderExpectedExpired(wo.expected_date)} onClick={submitBill}>
+                {busy ? <span className="spinner" /> : isOrderExpectedExpired(wo.expected_date) ? 'Expected Date Expired' : 'Create Abstract'}
               </button>
             </div>
           </div>
@@ -315,20 +387,53 @@ export default function WorkOrderDetailPage() {
         <div className="card mt14">
           <div className="card-pad" style={{ paddingBottom: 6 }}><h3 className="card-title">Abstract bills on this work order</h3></div>
           <div className="table-wrap">
-            <table className="tbl wo-abstract-table">
-              <thead><tr><th>RA Bill</th><th>Abstract No.</th><th>Date</th><th className="num">Gross</th><th className="num">Net Payable</th><th>Status</th><th></th></tr></thead>
+            <table className="tbl wo-abstract-table responsive-tbl">
+              <thead>
+                <tr>
+                  <th className="col-extra">RA Bill</th>
+                  <th>Abstract No.</th>
+                  <th className="col-extra">Date</th>
+                  <th className="num col-extra">Gross</th>
+                  <th className="num">Net Payable</th>
+                  <th className="col-extra">Status</th>
+                  <th className="col-extra"></th>
+                </tr>
+              </thead>
               <tbody>
-                {wo.abstracts.map((b) => (
-                  <tr key={b.id}>
-                    <td className="strong">RA-{b.ra_no}</td>
-                    <td className="mono">{b.abstract_number}</td>
-                    <td>{fmtDate(b.bill_date)}</td>
-                    <td className="num">{inr(b.gross_amount)}</td>
-                    <td className="num strong">{inr(b.net_payable)}</td>
-                    <td><span className={`pill ${STATUS_PILL[b.status]}`}>{statusLabel[b.status]}</span></td>
-                    <td><button type="button" className="btn xs primary icon-action" aria-label="Open bill" title="Open bill details" onClick={() => router.push(`/bills/${b.id}`)}><IcEye /></button></td>
-                  </tr>
-                ))}
+                {wo.abstracts.map((b) => {
+                  const open = absExp.isOpen(b.id);
+                  return (
+                    <Fragment key={b.id}>
+                      <tr className={open ? 'row-expanded' : undefined}>
+                        <td className="strong col-extra">RA-{b.ra_no}</td>
+                        <td className="mono">
+                          <div className="row-primary-cell">
+                            <RowToggle open={open} onClick={() => absExp.toggle(b.id)} label={b.abstract_number} />
+                            <span className="row-primary-link">{b.abstract_number}</span>
+                          </div>
+                        </td>
+                        <td className="col-extra">{fmtDate(b.bill_date)}</td>
+                        <td className="num col-extra">{inr(b.gross_amount)}</td>
+                        <td className="num strong">{inr(b.net_payable)}</td>
+                        <td className="col-extra"><span className={`pill ${STATUS_PILL[b.status]}`}>{statusLabel[b.status]}</span></td>
+                        <td className="col-extra"><button type="button" className="btn xs primary icon-action" aria-label="Open bill" title="Open bill details" onClick={() => router.push(`/bills/${b.id}`)}><IcEye /></button></td>
+                      </tr>
+                      {open && (
+                        <tr className="row-detail">
+                          <td colSpan={7}>
+                            <div className="row-detail-grid">
+                              <div className="row-detail-item"><span>RA Bill</span><b>RA-{b.ra_no}</b></div>
+                              <div className="row-detail-item"><span>Date</span><b>{fmtDate(b.bill_date)}</b></div>
+                              <div className="row-detail-item"><span>Gross</span><b>{inr(b.gross_amount)}</b></div>
+                              <div className="row-detail-item"><span>Status</span><span className={`pill ${STATUS_PILL[b.status]}`}>{statusLabel[b.status]}</span></div>
+                              <div className="row-detail-item span-2"><span>Action</span><button type="button" className="btn xs primary" onClick={() => router.push(`/bills/${b.id}`)}>Open bill</button></div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
               </tbody>
             </table>
           </div>

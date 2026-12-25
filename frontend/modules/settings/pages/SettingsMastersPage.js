@@ -5,11 +5,12 @@ import Link from 'next/link';
 import AppShell from '@/components/AppShell';
 import MasterList from '@/components/MasterList';
 import { useOptions } from '@/lib/options';
-import { IcChevron } from '@/components/Icons';
+import { IcChevron, IcMenu, IcX } from '@/components/Icons';
 
 const GROUPS = [
   { label: 'General', lists: [
     { type: 'location', label: 'Locations', one: 'location', hint: 'Shown in the Location dropdown on projects, towers and clients' },
+    { type: 'timezone', label: 'Time Zones', one: 'time zone', kind: 'meta', hint: 'Dates and times across the app (including timelines and logs) display in the active time zone. Stored key must be a valid IANA zone, e.g. Asia/Kolkata or UTC. Turning one ON automatically turns the others OFF.' },
     { type: 'building_type', label: 'Building Types', one: 'building type', hint: 'e.g. Residential, Commercial, Mixed-Use, Industrial — map default budget heads in Heads & WBS' },
     { type: 'construction_type', label: 'Construction Types', one: 'construction type', hint: 'e.g. Conventional, Mivan / Aluminium Formwork, Precast, Composite' },
     { type: 'unit', label: 'Units', one: 'unit', hint: 'Shown in Unit dropdowns on budgets and BOQ lines' },
@@ -33,6 +34,12 @@ const GROUPS = [
 export default function SettingsMastersPage() {
   const options = useOptions();
   const [open, setOpen] = useState(GROUPS[0].lists[0]);
+  const [navOpen, setNavOpen] = useState(false);
+
+  const selectList = (list) => {
+    setOpen(list);
+    setNavOpen(false);
+  };
 
   return (
     <AppShell title="Settings" crumbs={<><b>Home</b> • Settings • <b>Masters</b></>}>
@@ -43,22 +50,58 @@ export default function SettingsMastersPage() {
         </div>
       </div>
 
-      <div className="masters">
-        <nav className="card masters-nav" aria-label="Dropdown lists">
+      <div className="project-workspace">
+        <button
+          type="button"
+          className="project-subnav-toggle"
+          aria-expanded={navOpen}
+          onClick={() => setNavOpen(true)}
+        >
+          <span className="toggle-left">
+            <IcMenu />
+            <span>Masters Menu</span>
+          </span>
+          <span className="toggle-current">
+            {open.label}{options[open.type] ? ` (${options[open.type].length})` : ''}
+          </span>
+        </button>
+
+        {navOpen && <div className="project-subnav-backdrop" onClick={() => setNavOpen(false)} />}
+
+        <aside className={`project-subnav${navOpen ? ' open' : ''}`} aria-label="Dropdown lists">
+          <div className="project-subnav-mobile-head">
+            <strong>Dropdown Masters</strong>
+            <button type="button" className="close-btn" aria-label="Close menu" onClick={() => setNavOpen(false)}>
+              <IcX />
+            </button>
+          </div>
           {GROUPS.map((group) => (
             <Fragment key={group.label}>
-              <div className="grp">{group.label}</div>
+              <div className="project-subnav-group">{group.label}</div>
               {group.lists.map((list) => (list.href ? (
-                <Link key={list.href} href={list.href}>{list.label}<IcChevron /></Link>
+                <Link key={list.href} href={list.href} className="project-subnav-item" onClick={() => setNavOpen(false)}>
+                  <span className="subnav-label">{list.label}</span>
+                  <IcChevron />
+                </Link>
               ) : (
-                <button key={list.type} type="button" className={list === open ? 'on' : ''} aria-current={list === open} onClick={() => setOpen(list)}>
-                  {list.label}{options[list.type] && <span className="pill gray" title="Shown in dropdowns">{options[list.type].length}</span>}
+                <button
+                  key={list.type}
+                  type="button"
+                  className={`project-subnav-item${list === open ? ' on' : ''}`}
+                  aria-current={list === open ? 'page' : undefined}
+                  onClick={() => selectList(list)}
+                >
+                  <span className="subnav-label">{list.label}</span>
+                  {options[list.type] && <span className="subnav-count" title="Shown in dropdowns">{options[list.type].length}</span>}
                 </button>
               )))}
             </Fragment>
           ))}
-        </nav>
-        <MasterList key={open.type} {...open} />
+        </aside>
+
+        <div className="project-workspace-body">
+          <MasterList key={open.type} {...open} />
+        </div>
       </div>
     </AppShell>
   );

@@ -110,11 +110,13 @@ class AbstractBillController extends Controller
         return response()->json(['data' => $q->get()]);
     }
 
-    /** Accounts queue: fully approved bills awaiting or receiving payment. */
+    /** Accounts queue: fully approved Tax Bills awaiting or receiving payment. */
     public function accountsQueue(Request $request)
     {
-        $q = AbstractBill::with(['workOrder.project', 'workOrder.subproject', 'workOrder.vendor'])
-            ->where('status', 'approved')->orderByDesc('id');
+        $q = AbstractBill::with(['workOrder.project', 'workOrder.subproject', 'workOrder.vendor', 'taxBills'])
+            ->where('status', 'approved')
+            ->whereHas('taxBills', fn ($tb) => $tb->where('status', 'approved'))
+            ->orderByDesc('id');
         if ($request->filled('project_id')) {
             $q->whereHas('workOrder', fn ($w) => $w->where('project_id', $request->project_id));
         }
@@ -124,6 +126,7 @@ class AbstractBillController extends Controller
         if ($request->filled('search')) {
             $search = $request->search;
             $q->where(fn ($query) => $query->where('abstract_number', 'like', "%{$search}%")
+                ->orWhereHas('taxBills', fn ($tb) => $tb->where('bill_number', 'like', "%{$search}%")->orWhere('invoice_number', 'like', "%{$search}%"))
                 ->orWhereHas('workOrder.vendor', fn ($vendor) => $vendor->where('name', 'like', "%{$search}%")));
         }
         if ($this->shouldPaginate($request)) {
@@ -177,7 +180,7 @@ class AbstractBillController extends Controller
             'workOrder.vendor', 'workOrder.billingCompany',
             'items.workOrderItem', 'approvals.approver:id,name,email',
             'debitNote.lines', 'documents', 'invoices.documents', 'submitter:id,name', 'events.actor:id,name',
-            'messages.sender:id,name,user_type', 'holds',
+            'messages.sender:id,name,user_type', 'holds', 'payments',
         ]);
 
         return response()->json([
@@ -215,18 +218,41 @@ class AbstractBillController extends Controller
                 'documents' => $invoice->documents
                     ->map(fn (BillDocument $document) => $this->documentData($document))->values(),
             ])->values(),
-            'events' => $abstractBill->events->map(fn ($e) => [
-                'id' => $e->id, 'action' => $e->action, 'description' => $e->description,
-                'actor' => $e->actor?->name, 'created_at' => $e->created_at?->toDateTimeString(),
-            ]),
-            'messages' => ($user->isAdmin() || $user->hasPermission('bills', 'observe') ? $abstractBill->messages : collect())->map(fn ($m) => [
+            'events' => $abstractBill->events
+                ->filter(function ($e) use ($request) {
+                    $isBillEvent = str_starts_with((string) $e->description, '[Bill]');
+                    return $request->query('scope') === 'bill' ? $isBillEvent : ! $isBillEvent;
+                })
+                ->values()
+                ->map(fn ($e) => [
+                    'id' => $e->id, 'action' => $e->action, 'description' => $e->description,
+                    'actor' => $e->actor?->name, 'created_at' => $e->created_at?->toDateTimeString(),
+                ]),
+            'messages' => ($this->canObserveBill($user, $abstractBill)
+                ? $abstractBill->messages->where('scope', $request->query('scope') === 'bill' ? 'bill' : 'abstract')->values()
+                : collect()
+            )->map(fn ($m) => [
                 'id' => $m->id, 'body' => $m->body, 'sender' => $m->sender?->name,
                 'sender_id' => $m->sender_id, 'sender_type' => $m->sender?->user_type,
                 'kind' => $m->kind ?? 'message',
+                'scope' => $m->scope ?? 'abstract',
                 'created_at' => $m->created_at?->toDateTimeString(),
             ]),
             'can' => $this->abilities($user, $abstractBill),
-            'active_payment' => (float) $abstractBill->payments()->sum('amount'),
+            'active_payment' => (float) $abstractBill->payments->sum('amount'),
+            'payments' => $abstractBill->payments->sortByDesc('id')->values()->map(fn ($p) => [
+                'id' => $p->id,
+                'payment_date' => $p->payment_date?->toDateString(),
+                'amount' => (float) $p->amount,
+                'payment_type' => $p->payment_type,
+                'mode' => $p->mode,
+                'utr' => $p->utr,
+                'remarks' => $p->remarks,
+                'created_at' => $p->created_at?->toDateTimeString(),
+            ]),
+            'tax_bill' => \App\Modules\Billing\Models\TaxBill::where('abstract_bill_id', $abstractBill->id)
+                ->latest('id')
+                ->first(['id', 'bill_number', 'invoice_number', 'status', 'current_level']),
         ]);
     }
 
@@ -312,7 +338,8 @@ class AbstractBillController extends Controller
         ]);
         $actor = $request->user();
         $permission = $data['decision'] === 'approve' ? 'approve_abstract' : 'reject_abstract';
-        abort_unless($actor->isAdmin() || $actor->hasPermission('bills', $permission), 403, 'You do not have permission to perform this abstract action.');
+        $canReachApproval = $this->billing->canApprove($abstractBill, $actor);
+        abort_unless($canReachApproval || $actor->isAdmin() || $actor->hasPermission('bills', $permission), 403, 'You do not have permission to perform this abstract action.');
         $stage = \App\Support\ModuleHooks::run('settings.debit_stage', null, 'both');
         $instance = \App\Modules\Billing\Models\InstanceDebit::where('assigned_user_id', $actor->id)->where('vendor_id', $abstractBill->workOrder->vendor_id)->where('status', 'pending')->where(fn ($q) => $q->whereNull('work_order_id')->orWhere('work_order_id', $abstractBill->work_order_id))->oldest()->first();
         if ($instance && ($stage !== 'invoice' || $abstractBill->invoices()->exists())) {
@@ -353,8 +380,25 @@ class AbstractBillController extends Controller
             'lines.*.amount' => 'required_with:lines|numeric|min:0',
         ]);
         $this->authorizeVendor($request, $abstractBill->workOrder);
+        if ($abstractBill->payments()->exists()) {
+            return response()->json(['message' => 'This bill already has a payment recorded. Debit details and edits are locked.'], 422);
+        }
         $actor = $request->user();
-        abort_unless($actor->isAdmin() || $actor->hasPermission('bills', 'debit') || ($abstractBill->status === 'approved' && $actor->hasPermission('payments', 'create')), 403, 'You cannot amend this bill debit.');
+        $hasDebit = $abstractBill->debitNote()->exists();
+        $isTaxStage = in_array($abstractBill->status, ['abstract_approved', 'bill_in_approval', 'approved']);
+        $canDebitByRole = $isTaxStage
+            ? (
+                $actor->isAdmin()
+                || ($hasDebit ? $actor->hasPermission('tax_bills', 'debit_edit') : $actor->hasPermission('tax_bills', 'debit_create'))
+                || $actor->hasPermission('bills', 'debit')
+                || ($abstractBill->status === 'approved' && $actor->hasPermission('payments', 'create'))
+            )
+            : (
+                $actor->isAdmin()
+                || $actor->hasPermission('bills', 'debit')
+                || $abstractBill->approvals()->where('approver_id', $actor->id)->where('status', 'pending')->exists()
+            );
+        abort_unless($canDebitByRole, 403, $hasDebit ? 'You do not have permission to edit debit details.' : 'You do not have permission to add debit details.');
         $stage = \App\Support\ModuleHooks::run('settings.debit_stage', null, 'both');
         if ($stage === 'invoice' && !$abstractBill->invoices()->exists()) return response()->json(['message' => 'Debit can be entered only after the tax invoice is received.'], 422);
         if ($stage === 'abstract' && $abstractBill->invoices()->exists()) return response()->json(['message' => 'Debit entry is closed after the tax invoice is received.'], 422);
@@ -362,9 +406,29 @@ class AbstractBillController extends Controller
         return response()->json($this->show($request, $abstractBill->fresh())->getData(true));
     }
 
+    /** Delete the debit note on a bill (role-based: tax_bills.debit_delete or admin). */
+    public function deleteDebit(Request $request, AbstractBill $abstractBill)
+    {
+        $this->authorizeVendor($request, $abstractBill->workOrder);
+        if ($abstractBill->payments()->exists()) {
+            return response()->json(['message' => 'This bill already has a payment recorded. Debit details cannot be deleted.'], 422);
+        }
+        $actor = $request->user();
+        abort_unless(
+            $actor->isAdmin() || $actor->hasPermission('tax_bills', 'debit_delete'),
+            403,
+            'You do not have permission to delete debit details.'
+        );
+        $this->billing->deleteDebit($abstractBill, $actor);
+        return response()->json($this->show($request, $abstractBill->fresh())->getData(true));
+    }
+
     /** Release a hold on this bill (increases net payable). */
     public function releaseHold(Request $request, AbstractBill $abstractBill, BillHold $hold)
     {
+        if ($abstractBill->payments()->exists()) {
+            return response()->json(['message' => 'This bill already has a payment recorded. Holds cannot be modified.'], 422);
+        }
         $bill = $this->billing->releaseHold($abstractBill, $hold, $request->user());
         return response()->json($this->show($request, $bill)->getData(true));
     }
@@ -372,19 +436,17 @@ class AbstractBillController extends Controller
     /** Observations (kind=observation) + chat messages (kind=message) on the bill. */
     public function message(Request $request, AbstractBill $abstractBill)
     {
-        abort_unless($request->user()->isAdmin() || $request->user()->hasPermission('bills', 'observe'), 403, 'You do not have permission to post bill observations or messages.');
-        if ($request->user()->user_type === 'vendor' && (int) $abstractBill->workOrder->vendor_id !== (int) $request->user()->vendor_id) {
-            abort(403, 'You can only add messages to your own bills.');
-        }
+        abort_unless($this->canObserveBill($request->user(), $abstractBill), 403, 'You do not have permission to post bill observations or messages.');
 
         $data = $request->validate([
             'body' => 'required|string|max:2000',
             'kind' => 'nullable|in:message,observation',
+            'scope' => 'nullable|in:abstract,bill',
         ]);
 
-        $msg = $this->billing->addMessage($abstractBill, $request->user(), $data['body'], $data['kind'] ?? 'message');
+        $msg = $this->billing->addMessage($abstractBill, $request->user(), $data['body'], $data['kind'] ?? 'message', $data['scope'] ?? 'abstract');
 
-        return response()->json(['message' => 'Sent', 'id' => $msg->id, 'kind' => $msg->kind], 201);
+        return response()->json(['message' => 'Sent', 'id' => $msg->id, 'kind' => $msg->kind, 'scope' => $msg->scope], 201);
     }
 
     /** Vendor submits the tax invoice after final approval. */
@@ -558,21 +620,63 @@ class AbstractBillController extends Controller
         }
     }
 
+    private function canObserveBill($user, AbstractBill $bill): bool
+    {
+        if (! $user) {
+            return false;
+        }
+        if ($user->isAdmin() || $user->hasPermission('bills', 'observe')) {
+            return true;
+        }
+        return $user->user_type === 'vendor'
+            && $bill->workOrder
+            && (int) $bill->workOrder->vendor_id === (int) $user->vendor_id;
+    }
+
     private function abilities($user, AbstractBill $bill): array
     {
         $isVendor = $user->user_type === 'vendor';
         $isApprover = $bill->approvals->contains(fn ($a) => (int) $a->approver_id === (int) $user->id && $a->status === 'pending');
         $canReachApproval = $this->billing->canApprove($bill, $user);
 
+        $hasPayments = $bill->relationLoaded('payments')
+            ? $bill->payments->isNotEmpty()
+            : $bill->payments()->exists();
+        $canDebitStage = ! $hasPayments && in_array($bill->status, ['in_approval', 'abstract_approved', 'bill_in_approval', 'approved']);
+        $isTaxStage = in_array($bill->status, ['abstract_approved', 'bill_in_approval', 'approved']);
+        $hasDebit = $bill->relationLoaded('debitNote')
+            ? $bill->debitNote !== null
+            : $bill->debitNote()->exists();
+        $canDebitCreate = $canDebitStage && (
+            $user->isAdmin()
+            || $user->hasPermission('tax_bills', 'debit_create')
+            || $user->hasPermission('bills', 'debit')
+            || (! $isTaxStage && $isApprover)
+            || ($bill->status === 'approved' && $user->hasPermission('payments', 'create'))
+        );
+        $canDebitEdit = $canDebitStage && (
+            $user->isAdmin()
+            || $user->hasPermission('tax_bills', 'debit_edit')
+            || $user->hasPermission('bills', 'debit')
+            || (! $isTaxStage && $isApprover)
+            || ($bill->status === 'approved' && $user->hasPermission('payments', 'create'))
+        );
+        $canDebitDelete = $canDebitStage && $hasDebit && (
+            $user->isAdmin() || $user->hasPermission('tax_bills', 'debit_delete')
+        );
+
         return [
             'edit' => $bill->status === 'draft' && ($isVendor || $user->isAdmin()),
             'submit' => $bill->status === 'draft' && ($isVendor || $user->isAdmin()),
-            'approve' => $canReachApproval && ($user->isAdmin() || $user->hasPermission('bills', 'approve_abstract')),
-            'reject' => $canReachApproval && ($user->isAdmin() || $user->hasPermission('bills', 'reject_abstract')),
-            'observe' => $user->isAdmin() || $user->hasPermission('bills', 'observe'),
-            'debit' => in_array($bill->status, ['in_approval', 'approved']) && ($isApprover || $user->isAdmin() || ($bill->status === 'approved' && $user->hasPermission('payments', 'create'))),
+            'approve' => $canReachApproval,
+            'reject' => $canReachApproval,
+            'observe' => $this->canObserveBill($user, $bill),
+            'debit' => $hasDebit ? $canDebitEdit : $canDebitCreate,
+            'debit_create' => $canDebitCreate,
+            'debit_edit' => $canDebitEdit,
+            'debit_delete' => $canDebitDelete,
             'invoice' => $bill->status === 'abstract_approved' && ($isVendor || $user->isAdmin()),
-            'payment' => $bill->status === 'approved' && ($user->user_type === 'employee' || $user->isAdmin()),
+            'payment' => $bill->status === 'approved' && ($user->isAdmin() || $user->hasPermission('payments', 'create')),
             'delete' => in_array($bill->status, ['draft', 'rejected']) && ($isVendor || $user->isAdmin()),
         ];
     }
@@ -588,8 +692,11 @@ class AbstractBillController extends Controller
             : (float) $b->payments()->sum('amount');
         $paidStatus = null;
         if ($b->status === 'approved') {
-            $paidStatus = $paid >= (float) $b->net_payable - 0.01 ? 'Paid' : ($paid > 0 ? 'Partially Paid' : 'Unapproved');
+            $paidStatus = $paid >= (float) $b->net_payable - 0.01 ? 'Paid' : ($paid > 0 ? 'Partially Paid' : 'Unpaid');
         }
+        $latestTaxBill = $b->relationLoaded('taxBills')
+            ? $b->taxBills->sortByDesc('id')->first()
+            : $b->taxBills()->latest('id')->first();
 
         // Round 3 — bills list "Work Status" column (image-10): every approver of the
         // current approval chain with their state + who is currently pending.
@@ -616,10 +723,10 @@ class AbstractBillController extends Controller
             : (float) $b->holds()->whereNull('released_at')->sum('amount');
         $observationsCount = array_key_exists('observations_count', $b->getAttributes())
             ? (int) $b->getAttribute('observations_count')
-            : $b->messages()->where('kind', 'observation')->count();
+            : $b->messages()->where('kind', 'observation')->where('scope', 'abstract')->count();
         $messagesCount = array_key_exists('messages_count', $b->getAttributes())
             ? (int) $b->getAttribute('messages_count')
-            : $b->messages()->count();
+            : $b->messages()->where('scope', 'abstract')->count();
 
         $user = auth()->user();
         $canReachApproval = $user && $this->billing->canApprove($b, $user, $approvals->firstWhere('status', 'pending'));
@@ -627,6 +734,9 @@ class AbstractBillController extends Controller
         return [
             'id' => $b->id,
             'abstract_number' => $b->abstract_number,
+            'bill_number' => $latestTaxBill?->bill_number,
+            'tax_bill_id' => $latestTaxBill?->id,
+            'invoice_number' => $latestTaxBill?->invoice_number,
             'ra_no' => $b->ra_no,
             'bill_date' => optional($b->bill_date)->format('Y-m-d'),
             'status' => $b->status,
@@ -659,7 +769,7 @@ class AbstractBillController extends Controller
             'current_approver_id' => $currentApproverId,
             'can_approve' => $canReachApproval && ($user->isAdmin() || $user->hasPermission('bills', 'approve_abstract')),
             'can_reject' => $canReachApproval && ($user->isAdmin() || $user->hasPermission('bills', 'reject_abstract')),
-            'can_observe' => $user && ($user->isAdmin() || $user->hasPermission('bills', 'observe')),
+            'can_observe' => $this->canObserveBill($user, $b),
             'has_debit' => $b->debitNote !== null && $debitTotal > 0,
             'debit_total' => $debitTotal,
             'open_hold_amount' => $openHolds,
@@ -675,8 +785,8 @@ class AbstractBillController extends Controller
             ->withSum('payments as list_paid_amount', 'amount')
             ->withSum(['holds as list_open_hold_amount' => fn ($holds) => $holds->whereNull('released_at')], 'amount')
             ->withCount([
-                'messages as observations_count' => fn ($messages) => $messages->where('kind', 'observation'),
-                'messages as messages_count',
+                'messages as observations_count' => fn ($messages) => $messages->where('kind', 'observation')->where('scope', 'abstract'),
+                'messages as messages_count' => fn ($messages) => $messages->where('scope', 'abstract'),
             ]);
     }
 }

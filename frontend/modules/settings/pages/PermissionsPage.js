@@ -1,7 +1,7 @@
 'use client';
 import SearchableSelect from '@/components/SearchableSelect';
 
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import AppShell from '@/components/AppShell';
 import Modal from '@/components/Modal';
 import { apiGet, apiPost, apiPut, apiDelete } from '@/lib/api';
@@ -30,6 +30,9 @@ export default function PermissionsPage() {
   const [newRole, setNewRole] = useState(null);
   const [open, setOpen] = useState({}); // which module cards are expanded
   const [filter, setFilter] = useState('all'); // all | on | off
+  const [saveState, setSaveState] = useState('saved'); // saved | pending | saving | error
+  const autoSaveTimerRef = useRef(null);
+  const saveSeqRef = useRef(0);
 
   const load = useCallback(async () => {
     try {
@@ -45,17 +48,70 @@ export default function PermissionsPage() {
   const role = useMemo(() => roles.find((r) => String(r.id) === roleName), [roles, roleName]);
 
   const selectRole = (id) => {
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
     setRoleName(String(id));
     const r = roles.find((x) => String(x.id) === String(id));
     setChecked(new Set(r?.permissions?.map((p) => p.id) || []));
     setDirty(false);
+    setSaveState('saved');
   };
+
+  const persistPermissions = useCallback(async (targetRole, nextChecked) => {
+    if (!targetRole || targetRole.is_protected) return;
+    const seq = ++saveSeqRef.current;
+    const ids = [...nextChecked];
+    setSaveState('saving');
+    setBusy(true);
+    try {
+      const updated = await apiPut(`/roles/${targetRole.id}`, {
+        name: targetRole.name,
+        description: targetRole.description,
+        permission_ids: ids,
+      });
+      if (seq !== saveSeqRef.current) return;
+      setRoles((prev) => prev.map((r) => (r.id === targetRole.id ? { ...r, permissions: updated?.permissions || r.permissions.filter((p) => nextChecked.has(p.id)) } : r)));
+      // Keep local role permissions synced even if API returns a minimal payload
+      if (!updated?.permissions) {
+        const permMap = new Map(catalogue.flatMap((m) => m.permissions).map((p) => [p.id, p]));
+        setRoles((prev) => prev.map((r) => (r.id === targetRole.id ? { ...r, permissions: ids.map((pid) => permMap.get(pid)).filter(Boolean) } : r)));
+      }
+      setDirty(false);
+      setSaveState('saved');
+      toast('Permissions saved');
+    } catch (e) {
+      if (seq !== saveSeqRef.current) return;
+      setSaveState('error');
+      toast(errMsg(e), 'err');
+    } finally {
+      if (seq === saveSeqRef.current) setBusy(false);
+    }
+  }, [catalogue, toast]);
+
+  const scheduleAutoSave = (nextChecked) => {
+    if (!role || role.is_protected) return;
+    setDirty(true);
+    setSaveState('pending');
+    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    const targetRole = role;
+    autoSaveTimerRef.current = setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      persistPermissions(targetRole, nextChecked);
+    }, 350);
+  };
+
+  useEffect(() => () => {
+    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+  }, []);
 
   const toggle = (pid) => {
     if (role?.is_protected) return;
     const next = new Set(checked);
     next.has(pid) ? next.delete(pid) : next.add(pid);
-    setChecked(next); setDirty(true);
+    setChecked(next);
+    scheduleAutoSave(next);
   };
 
   const toggleModule = (mod) => {
@@ -64,15 +120,16 @@ export default function PermissionsPage() {
     const allOn = ids.every((id) => checked.has(id));
     const next = new Set(checked);
     ids.forEach((id) => (allOn ? next.delete(id) : next.add(id)));
-    setChecked(next); setDirty(true);
+    setChecked(next);
+    scheduleAutoSave(next);
   };
 
   const save = async () => {
-    setBusy(true);
-    try {
-      await apiPut(`/roles/${role.id}`, { name: role.name, description: role.description, permission_ids: [...checked] });
-      toast('Permissions saved'); setDirty(false); await load();
-    } catch (e) { toast(errMsg(e), 'err'); } finally { setBusy(false); }
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    await persistPermissions(role, checked);
   };
 
   const createRole = async () => {
@@ -132,7 +189,21 @@ export default function PermissionsPage() {
         <button type="button" className="btn sm icon-action" aria-label={allOpen ? 'Collapse all modules' : 'Expand all modules'} title={allOpen ? 'Collapse all modules' : 'Expand all modules'} onClick={toggleAll}>{allOpen ? <IcEyeOff /> : <IcEye />}</button>
         <button type="button" className="btn sm icon-action" aria-label="Create role" title="Create role" onClick={() => setNewRole({ name: '', description: '' })}><IcPlus /></button>
         {role && !role.is_protected && <button type="button" className="btn sm danger icon-action" aria-label="Delete role" title="Delete role" onClick={deleteRole}><IcTrash /></button>}
-        <button className="btn primary" disabled={!dirty || busy || role?.is_protected} onClick={save}>{busy ? <span className="spinner" /> : dirty ? 'Save changes' : 'Saved'}</button>
+        <button
+          type="button"
+          className={`btn ${saveState === 'error' ? 'danger-solid' : saveState === 'saved' ? 'primary' : ''}`}
+          disabled={saveState === 'saved' || busy || role?.is_protected}
+          onClick={save}
+          title="Permissions auto-save when you toggle any checkbox or module switch"
+        >
+          {saveState === 'saving'
+            ? <><span className="spinner" /> Saving…</>
+            : saveState === 'pending'
+              ? 'Saving…'
+              : saveState === 'error'
+                ? 'Retry save'
+                : '✓ Auto-saved'}
+        </button>
       </div>
 
       {role?.is_protected && (

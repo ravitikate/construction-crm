@@ -46,8 +46,11 @@ export default function VendorsPage() {
     setBusy(true);
     try {
       const payload = { ...modal };
+      delete payload.users;
+      delete payload.hasLogin;
+      if (!payload.username?.trim()) delete payload.username;
+      if (!payload.password) delete payload.password;
       if (modal.id) {
-        delete payload.username; delete payload.password;
         await apiPut(`/vendors/${modal.id}`, payload);
       } else await apiPost('/vendors', payload);
       toast(modal.id ? 'Updated' : 'Created');
@@ -74,21 +77,25 @@ export default function VendorsPage() {
       <div className="card">
         <div className="table-wrap">
           <table className="tbl">
-            <thead><tr><th>Name</th><th>Contact Person</th><th>Category</th><th>Email</th><th>Phone</th><th>GSTIN</th><th className="num">Work Orders</th><th style={{ width: 130 }}></th></tr></thead>
+            <thead><tr><th>Name</th><th>Contact Person</th><th>Category</th><th>Username</th><th>Email</th><th>Phone</th><th>GSTIN</th><th className="num">Work Orders</th><th style={{ width: 130 }}></th></tr></thead>
             <tbody>
-              {rows.map((r) => (
+              {rows.map((r) => {
+                const loginUser = r.users?.[0];
+                return (
                 <tr key={r.id}>
                   <td className="strong">{r.name}</td><td>{r.contact_person || '—'}</td>
                   <td><span className="pill gray" style={{ textTransform: 'capitalize' }}>{r.category}</span></td>
+                  <td className="mono">{loginUser?.username || '—'}</td>
                   <td>{r.email || '—'}</td><td>{r.phone || '—'}</td><td className="mono">{r.gstin || '—'}</td>
                   <td className="num">{r.work_orders_count ?? 0}</td>
                   <td><div className="flex" style={{ gap: 5 }}>
-                    {can('edit') && <button className="btn xs icon-action" aria-label="Edit vendor" title="Edit vendor" onClick={() => setModal({ ...r, username: '', password: '' })}><IcEdit /></button>}
+                    {can('edit') && <button className="btn xs icon-action" aria-label="Edit vendor" title="Edit vendor" onClick={() => setModal({ ...r, username: loginUser?.username || '', password: '', hasLogin: !!loginUser })}><IcEdit /></button>}
                     {can('delete') && <button className="btn xs danger icon-action" aria-label="Delete vendor" title="Delete vendor" onClick={() => del(r)}><IcTrash /></button>}
                   </div></td>
                 </tr>
-              ))}
-              {rows.length === 0 && <tr><td colSpan={8}><div className="empty"><div className="big">🚚</div>No vendors yet</div></td></tr>}
+                );
+              })}
+              {rows.length === 0 && <tr><td colSpan={9}><div className="empty"><div className="big">🚚</div>No vendors yet</div></td></tr>}
             </tbody>
           </table>
         </div>
@@ -111,13 +118,9 @@ export default function VendorsPage() {
             <div className="field"><label>GSTIN</label><input className="input" value={modal.gstin || ''} onChange={(e) => setModal({ ...modal, gstin: e.target.value })} /></div>
             <div className="field"><label>PAN</label><input className="input" value={modal.pan || ''} onChange={(e) => setModal({ ...modal, pan: e.target.value })} /></div>
             <div className="field span-full"><label>Address</label><input className="input" value={modal.address || ''} onChange={(e) => setModal({ ...modal, address: e.target.value })} /></div>
-            {!modal.id && (
-              <>
-                <div className="field span-full"><div className="divider" style={{ margin: '4px 0' }} /><b style={{ fontSize: 13 }}>Login account (optional)</b><div className="hint">Creates a user who can log in as vendor to raise abstracts</div></div>
-                <div className="field"><label>Username</label><input className="input" value={modal.username || ''} onChange={(e) => setModal({ ...modal, username: e.target.value })} /></div>
-                <div className="field"><label>Password</label><input className="input" type="password" value={modal.password || ''} onChange={(e) => setModal({ ...modal, password: e.target.value })} /></div>
-              </>
-            )}
+            <div className="field span-full"><div className="divider" style={{ margin: '4px 0' }} /><b style={{ fontSize: 13 }}>{modal.hasLogin ? 'Login account' : 'Login account (optional)'}</b><div className="hint">{modal.hasLogin ? 'Passwords are encrypted and cannot be viewed. Enter a new password only to reset it.' : 'Creates a user who can log in as vendor to raise abstracts'}</div></div>
+            <div className="field"><label>Username</label><input className="input" value={modal.username || ''} onChange={(e) => setModal({ ...modal, username: e.target.value })} /></div>
+            <div className="field"><label>{modal.hasLogin ? 'New password (leave blank to keep)' : 'Password'}</label><input className="input" type="password" value={modal.password || ''} onChange={(e) => setModal({ ...modal, password: e.target.value })} /></div>
           </div>
         </Modal>
       )}

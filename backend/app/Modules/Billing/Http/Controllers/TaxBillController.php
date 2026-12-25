@@ -46,12 +46,13 @@ class TaxBillController extends Controller
         if($data['decision']==='reject' && trim($data['remarks']??'')==='') throw ValidationException::withMessages(['remarks'=>'A rejection reason is required.']);
         $actor=$request->user();
         $permission = $data['decision'] === 'approve' ? 'approve' : 'reject';
-        abort_unless($actor->isAdmin() || $actor->hasPermission('tax_bills', $permission), 403, 'You do not have permission to perform this tax Bill action.');
         $firstPending=$taxBill->approvals()->where('status','pending')->orderBy('level')->first();
         if(!$firstPending) throw ValidationException::withMessages(['status'=>'No pending approval level found.']);
         $approval = $actor->isAdmin()
             ? $firstPending
             : $taxBill->approvals()->where('status','pending')->where('approver_id',$actor->id)->orderBy('level')->first();
+        $isAssignedApprover = $approval && (int)$approval->level >= (int)$firstPending->level;
+        abort_unless($isAssignedApprover || $actor->isAdmin() || $actor->hasPermission('tax_bills', $permission), 403, 'You do not have permission to perform this tax Bill action.');
         if(!$approval || (int)$approval->level < (int)$firstPending->level) {
             abort(403,'Only an assigned approver at the current or a higher level can act on this Bill.');
         }
@@ -117,9 +118,29 @@ class TaxBillController extends Controller
             ? $b->approvals->first(fn($approval)=>$approval->status==='pending' && (int)$approval->approver_id===(int)$user->id && (int)$approval->level >= (int)$currentApproval->level)
             : null;
         $canAct = (bool) ($currentApproval && $user && ($user->isAdmin() || $actionApproval !== null));
-        $canApprove = $canAct && ($user->isAdmin() || $user->hasPermission('tax_bills', 'approve'));
-        $canReject = $canAct && ($user->isAdmin() || $user->hasPermission('tax_bills', 'reject'));
-        $canObserve = $user && ($user->isAdmin() || $user->hasPermission('bills', 'observe'));
+        $canApprove = $canAct;
+        $canReject = $canAct;
+        $isOwningVendor = $user && $user->user_type === 'vendor' && $wo && (int) $wo->vendor_id === (int) $user->vendor_id;
+        $canObserve = $user && ($user->isAdmin() || $user->hasPermission('bills', 'observe') || $isOwningVendor);
+        $hasPayments = (bool) ($a && $a->payments()->exists());
+        $hasDebit = (bool) ($a && (float) ($a->debit_amount ?? 0) > 0);
+        $canDebitStage = (bool) ($user && $a && ! $hasPayments && in_array($b->status, ['in_approval', 'approved']));
+        $canDebitCreate = $canDebitStage && (
+            $user->isAdmin()
+            || $user->hasPermission('tax_bills', 'debit_create')
+            || $user->hasPermission('bills', 'debit')
+            || ($b->status === 'approved' && $user->hasPermission('payments', 'create'))
+        );
+        $canDebitEdit = $canDebitStage && (
+            $user->isAdmin()
+            || $user->hasPermission('tax_bills', 'debit_edit')
+            || $user->hasPermission('bills', 'debit')
+            || ($b->status === 'approved' && $user->hasPermission('payments', 'create'))
+        );
+        $canDebitDelete = $canDebitStage && $hasDebit && (
+            $user->isAdmin() || $user->hasPermission('tax_bills', 'debit_delete')
+        );
+        $canDebit = $hasDebit ? $canDebitEdit : $canDebitCreate;
         return ['id'=>$b->id,'bill_number'=>$b->bill_number,'invoice_number'=>$b->invoice_number,'invoice_date'=>$b->invoice_date?->toDateString(),
             'abstract_bill_id'=>$b->abstract_bill_id,'abstract_number'=>$a?->abstract_number,'ra_no'=>$a?->ra_no,'status'=>$b->status,'current_level'=>$b->current_level,
             'taxable_amount'=>(float)$b->taxable_amount,'gst_amount'=>(float)$b->gst_amount,'total_amount'=>(float)$b->total_amount,
@@ -136,6 +157,8 @@ class TaxBillController extends Controller
             'approvals'=>$b->approvals->map(fn($x)=>['level'=>$x->level,'approver'=>$x->approver?->name,'approver_id'=>$x->approver_id,'status'=>$x->status,'remarks'=>$x->remarks,'acted_at'=>$x->acted_at?->toDateTimeString()])->values(),
             'current_approver_id'=>$currentApproval?->approver_id,
             'action_level'=>$user?->isAdmin() ? $currentApproval?->level : $actionApproval?->level,
-            'can_act'=>$canApprove || $canReject,'can_approve'=>$canApprove,'can_reject'=>$canReject,'can_observe'=>$canObserve];
+            'has_debit'=>$hasDebit,
+            'can_act'=>$canApprove || $canReject,'can_approve'=>$canApprove,'can_reject'=>$canReject,'can_observe'=>$canObserve,
+            'can_debit'=>$canDebit,'can_debit_create'=>$canDebitCreate,'can_debit_edit'=>$canDebitEdit,'can_debit_delete'=>$canDebitDelete];
     }
 }

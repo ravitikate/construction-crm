@@ -17,18 +17,59 @@ export function inrShort(n) {
   return inr(num);
 }
 
-export function fmtDate(d) {
-  if (!d) return '—';
-  const dt = new Date(d);
-  if (isNaN(dt)) return String(d);
-  return dt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+const TZ_STORAGE_KEY = 'v1_timezone';
+const DEFAULT_TIMEZONE = 'Asia/Kolkata';
+
+export function getActiveTimezone() {
+  if (typeof window === 'undefined') return DEFAULT_TIMEZONE;
+  try {
+    return window.localStorage.getItem(TZ_STORAGE_KEY) || DEFAULT_TIMEZONE;
+  } catch {
+    return DEFAULT_TIMEZONE;
+  }
 }
 
-export function fmtDateTime(d) {
+export function setActiveTimezone(tz) {
+  if (typeof window === 'undefined' || !tz) return;
+  try {
+    window.localStorage.setItem(TZ_STORAGE_KEY, String(tz));
+  } catch { /* ignore storage errors */ }
+}
+
+function parseDate(d) {
+  if (d instanceof Date) return d;
+  if (typeof d === 'string') {
+    const s = d.trim();
+    // Laravel toDateTimeString() returns "YYYY-MM-DD HH:mm:ss" in UTC without a Z suffix.
+    if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(s)) {
+      return new Date(`${s.replace(' ', 'T')}Z`);
+    }
+  }
+  return new Date(d);
+}
+
+export function fmtDate(d, tz) {
   if (!d) return '—';
-  const dt = new Date(d);
+  const dt = parseDate(d);
   if (isNaN(dt)) return String(d);
-  return dt.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const timeZone = tz || getActiveTimezone();
+  try {
+    return dt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone });
+  } catch {
+    return dt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  }
+}
+
+export function fmtDateTime(d, tz) {
+  if (!d) return '—';
+  const dt = parseDate(d);
+  if (isNaN(dt)) return String(d);
+  const timeZone = tz || getActiveTimezone();
+  try {
+    return dt.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone });
+  } catch {
+    return dt.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
 }
 
 export const statusLabel = {

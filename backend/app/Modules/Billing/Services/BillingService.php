@@ -73,6 +73,14 @@ class BillingService
                     : 'Work order must be validated before raising a bill.';
                 throw ValidationException::withMessages(['work_order' => $message]);
             }
+            if ($wo->expected_date && $wo->expected_date->lt(now()->startOfDay())) {
+                throw ValidationException::withMessages([
+                    'work_order' => sprintf(
+                        'Expected date (%s) has passed. Raise a date extension request and get it approved before creating a new abstract.',
+                        $wo->expected_date->format('d M Y')
+                    ),
+                ]);
+            }
 
             $wo->load('items');
             $items = $wo->items->keyBy('id');
@@ -408,6 +416,31 @@ class BillingService
         return $debit;
     }
 
+    /** Delete the debit note on a bill and restore net payable. */
+    public function deleteDebit(AbstractBill $bill, User $actor): void
+    {
+        $debit = $bill->debitNote()->with('lines')->first();
+        if (! $debit) {
+            return;
+        }
+
+        $oldTotal = (float) $debit->total;
+        $debit->lines()->delete();
+        $debit->delete();
+
+        $bill->holds()->whereNull('released_at')->delete();
+        $bill->update(['advance_recovery' => 0]);
+        $this->recomputeNet($bill, null);
+
+        BillEvent::create([
+            'abstract_bill_id' => $bill->id,
+            'action' => 'debit_note_deleted',
+            'description' => "Debit note of ₹ ".number_format($oldTotal, 2)." deleted by {$actor->name}",
+            'actor_id' => $actor->id,
+        ]);
+        ActivityLogger::log('bill.debit_note_deleted', "Debit note ₹ ".number_format($oldTotal, 2)." deleted on abstract {$bill->abstract_number} by {$actor->name}", $bill, ['total' => $oldTotal]);
+    }
+
     /** Recompute net payable from gross, advance, retention, hold and debit totals. */
     public function recomputeNet(AbstractBill $bill, ?DebitNote $debit = null): void
     {
@@ -510,20 +543,22 @@ class BillingService
      * Observation / chat message on a bill (both approver and vendor side).
      * kind = message (chat) | observation (raised observation, needs attention).
      */
-    public function addMessage(AbstractBill $bill, User $actor, string $body, string $kind = 'message'): BillMessage
+    public function addMessage(AbstractBill $bill, User $actor, string $body, string $kind = 'message', string $scope = 'abstract'): BillMessage
     {
         $kind = in_array($kind, ['message', 'observation'], true) ? $kind : 'message';
+        $scope = in_array($scope, ['abstract', 'bill'], true) ? $scope : 'abstract';
 
         $msg = BillMessage::create([
             'abstract_bill_id' => $bill->id,
             'sender_id' => $actor->id,
             'body' => $body,
             'kind' => $kind,
+            'scope' => $scope,
         ]);
 
         BillEvent::create([
             'abstract_bill_id' => $bill->id, 'action' => $kind === 'observation' ? 'observation' : 'message',
-            'description' => "{$actor->name}: ".mb_strimwidth($body, 0, 120, '…'),
+            'description' => sprintf('[%s] %s: %s', $scope === 'bill' ? 'Bill' : 'Abstract', $actor->name, mb_strimwidth($body, 0, 120, '…')),
             'actor_id' => $actor->id,
         ]);
         ActivityLogger::log(

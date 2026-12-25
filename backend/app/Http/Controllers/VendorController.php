@@ -12,7 +12,7 @@ class VendorController extends Controller
 {
     public function index(Request $request)
     {
-        $q = Vendor::orderBy('name')->orderBy('id');
+        $q = Vendor::with('users:id,name,username,email,phone,vendor_id')->orderBy('name')->orderBy('id');
         if ($request->filled('search')) {
             $search = $request->search;
             $q->where('name', 'like', "%{$search}%");
@@ -26,7 +26,7 @@ class VendorController extends Controller
             return response()->json($rows);
         }
 
-        $rows = $q->with('users:id,name,username,email,phone,vendor_id')->get();
+        $rows = $q->get();
 
         // Work-order counts come through a hook registered by the Billing module (empty when disabled).
         $counts = \App\Support\ModuleHooks::run('vendors.work_order_counts', null, []);
@@ -72,6 +72,11 @@ class VendorController extends Controller
 
     public function update(Request $request, Vendor $vendor)
     {
+        $loginUser = $vendor->users()->first();
+        $usernameRule = $loginUser
+            ? 'nullable|string|max:60|unique:users,username,'.$loginUser->id
+            : 'nullable|string|max:60|unique:users,username';
+
         $data = $request->validate([
             'name' => 'required|string|max:255',
             'contact_person' => 'nullable|string|max:255',
@@ -82,10 +87,42 @@ class VendorController extends Controller
             'address' => 'nullable|string',
             'category' => 'nullable|in:contractor,consultant',
             'is_active' => 'nullable|boolean',
+            'username' => $usernameRule,
+            'password' => 'nullable|string|min:6',
         ]);
         $vendor->update($data);
+
+        $hasUsername = ! empty($data['username']);
+        $hasPassword = ! empty($data['password']);
+        if ($loginUser) {
+            $userUpdates = [
+                'name' => $data['contact_person'] ?: $data['name'],
+                'email' => $data['email'] ?? null,
+                'phone' => $data['phone'] ?? null,
+            ];
+            if ($hasUsername) {
+                $userUpdates['username'] = $data['username'];
+            }
+            if ($hasPassword) {
+                $userUpdates['password'] = Hash::make($data['password']);
+            }
+            $loginUser->update($userUpdates);
+        } elseif ($hasUsername && $hasPassword) {
+            User::create([
+                'name' => $data['contact_person'] ?: $data['name'],
+                'username' => $data['username'],
+                'email' => $data['email'] ?? null,
+                'phone' => $data['phone'] ?? null,
+                'password' => Hash::make($data['password']),
+                'user_type' => 'vendor',
+                'vendor_id' => $vendor->id,
+            ]);
+        } elseif ($hasUsername || $hasPassword) {
+            return response()->json(['message' => 'Enter both username and password to create a login account.'], 422);
+        }
+
         \App\Services\ActivityLogger::log('vendor.updated', "Vendor {$vendor->name} updated", $vendor);
-        return response()->json($vendor);
+        return response()->json($vendor->load('users:id,name,username,email,phone,vendor_id'));
     }
 
     public function destroy(Vendor $vendor)

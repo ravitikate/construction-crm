@@ -19,7 +19,7 @@ class MasterOption extends Model
         'location', 'unit', 'gst_rate', 'retention_rate', 'tds_rate',
         'billing_cycle', 'payment_cycle', 'category', 'category_type',
         'debit_head', 'bill_status', 'budget_head',
-        'building_type', 'construction_type',
+        'building_type', 'construction_type', 'timezone',
     ];
 
     public const PERCENT_TYPES = ['gst_rate', 'retention_rate', 'tds_rate'];

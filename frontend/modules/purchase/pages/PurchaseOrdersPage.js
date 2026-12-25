@@ -1,11 +1,12 @@
 'use client';
 import SearchableSelect from '@/components/SearchableSelect';
 
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { Fragment, useEffect, useState, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import AppShell from '@/components/AppShell';
 import PaginationControls from '@/components/PaginationControls';
 import EntityDetailsLink from '@/components/EntityDetailsLink';
+import { useExpandableRows, RowToggle } from '@/components/DataTableControls';
 import { api, apiGet, apiPost, apiPut, apiPatch, apiDelete } from '@/lib/api';
 import { useAuth, hasPerm } from '@/lib/auth';
 import { useToast, errMsg } from '@/components/Toast';
@@ -22,6 +23,7 @@ const CAT_TYPES = { material: 'Material', labour: 'Labour', material_labour: 'Ma
 export default function PurchaseOrdersPage({ embedded = false, defaultProjectId = '', defaultSubprojectId = '', readOnly = false } = {}) {
   const { user } = useAuth();
   const toast = useToast();
+  const rowExp = useExpandableRows();
   const options = useOptions();
   const [orders, setOrders] = useState([]);
   const [meta, setMeta] = useState(null);
@@ -213,30 +215,77 @@ export default function PurchaseOrdersPage({ embedded = false, defaultProjectId 
 
       <div className="card">
         <div className="table-wrap">
-          <table className="tbl">
-            <thead><tr><th>PO Number</th><th>Project</th><th>Tower</th><th>Vendor</th><th>Order Date</th><th>Expected</th><th className="num">Total Amount</th><th>Type</th><th>Status</th><th style={{ width: 220 }}></th></tr></thead>
+          <table className="tbl responsive-tbl">
+            <thead>
+              <tr>
+                <th>PO Number</th>
+                <th className="col-extra">Project</th>
+                <th className="col-extra">Tower</th>
+                <th className="col-extra">Vendor</th>
+                <th className="col-extra">Order Date</th>
+                <th className="col-extra">Expected</th>
+                <th className="num">Total Amount</th>
+                <th className="col-extra">Type</th>
+                <th className="col-extra">Status</th>
+                <th className="col-extra" style={{ width: 220 }}></th>
+              </tr>
+            </thead>
             <tbody>
-              {orders.map((w) => (
-                <tr key={w.id}>
-                  <td><Link className="hl-link mono" style={{ fontSize: 12.5 }} href={`/purchase-orders/${w.id}`} title="Open purchase order details">{w.order_number}</Link></td>
-                  <td><EntityDetailsLink entity="project" className="hl-link" href={`/projects/${w.project?.id}`}>{w.project?.name}</EntityDetailsLink></td>
-                  <td>{w.subproject?.name}</td>
-                  <td>{w.vendor?.name}</td>
-                  <td>{fmtDate(w.order_date)}</td>
-                  <td>{fmtDate(w.expected_date)}</td>
-                  <td className="num strong">{inr(w.total_amount)}</td>
-                  <td><span className="pill gray">{CAT_TYPES[w.category_type] || w.category_type}</span></td>
-                  <td>{w.status === 'validated' ? <span className="pill green">{isVendor ? 'Approved' : 'Validated'}</span> : w.status === 'closed' ? <span className="pill gray">Closed</span> : w.status === 'cancelled' ? <span className="pill red">Cancelled</span> : <span className="pill amber">Draft</span>}</td>
-                  <td>
-                    <div className="action-btn-row">
-                      <button className="btn xs icon-action" aria-label="Download purchase order PDF" title="Print / download PDF" onClick={() => window.open(`/purchase-orders/${w.id}?print=1`, '_blank')}><IcDownload /></button>
-                      {!readOnly && !isVendor && can('edit') && <button className="btn xs icon-action" aria-label="Edit purchase order" title="Edit purchase order" onClick={() => openEdit(w)}><IcEdit /></button>}
-                      {!readOnly && !isVendor && can('validate') && w.status === 'draft' && <button className="btn xs green icon-action" aria-label="Validate purchase order" title="Validate purchase order" onClick={() => setStatus(w, 'validated')}><IcCheckCircle /></button>}
-                      {!readOnly && !isVendor && can('delete') && <button className="btn xs danger icon-action" aria-label="Delete purchase order" title="Delete purchase order" onClick={() => del(w)}><IcTrash /></button>}
-                    </div>
-                  </td>
-                </tr>
-              ))}
+              {orders.map((w) => {
+                const open = rowExp.isOpen(w.id);
+                const statusBadge = w.status === 'validated'
+                  ? <span className="pill green">{isVendor ? 'Approved' : 'Validated'}</span>
+                  : w.status === 'closed'
+                    ? <span className="pill gray">Closed</span>
+                    : w.status === 'cancelled'
+                      ? <span className="pill red">Cancelled</span>
+                      : <span className="pill amber">Draft</span>;
+                const actions = (
+                  <div className="action-btn-row">
+                    <button className="btn xs icon-action" aria-label="Download purchase order PDF" title="Print / download PDF" onClick={() => window.open(`/purchase-orders/${w.id}?print=1`, '_blank')}><IcDownload /></button>
+                    {!readOnly && !isVendor && can('edit') && <button className="btn xs icon-action" aria-label="Edit purchase order" title="Edit purchase order" onClick={() => openEdit(w)}><IcEdit /></button>}
+                    {!readOnly && !isVendor && can('validate') && w.status === 'draft' && <button className="btn xs green icon-action" aria-label="Validate purchase order" title="Validate purchase order" onClick={() => setStatus(w, 'validated')}><IcCheckCircle /></button>}
+                    {!readOnly && !isVendor && can('delete') && <button className="btn xs danger icon-action" aria-label="Delete purchase order" title="Delete purchase order" onClick={() => del(w)}><IcTrash /></button>}
+                  </div>
+                );
+                return (
+                  <Fragment key={w.id}>
+                    <tr className={open ? 'row-expanded' : undefined}>
+                      <td>
+                        <div className="row-primary-cell">
+                          <RowToggle open={open} onClick={() => rowExp.toggle(w.id)} label={w.order_number} />
+                          <Link className="hl-link mono row-primary-link" style={{ fontSize: 12.5 }} href={`/purchase-orders/${w.id}`} title="Open purchase order details">{w.order_number}</Link>
+                        </div>
+                      </td>
+                      <td className="col-extra"><EntityDetailsLink entity="project" className="hl-link" href={`/projects/${w.project?.id}`}>{w.project?.name}</EntityDetailsLink></td>
+                      <td className="col-extra">{w.subproject?.name}</td>
+                      <td className="col-extra">{w.vendor?.name}</td>
+                      <td className="col-extra">{fmtDate(w.order_date)}</td>
+                      <td className="col-extra">{fmtDate(w.expected_date)}</td>
+                      <td className="num strong">{inr(w.total_amount)}</td>
+                      <td className="col-extra"><span className="pill gray">{CAT_TYPES[w.category_type] || w.category_type}</span></td>
+                      <td className="col-extra">{statusBadge}</td>
+                      <td className="col-extra">{actions}</td>
+                    </tr>
+                    {open && (
+                      <tr className="row-detail">
+                        <td colSpan={10}>
+                          <div className="row-detail-grid">
+                            <div className="row-detail-item"><span>Project</span><b><EntityDetailsLink entity="project" className="hl-link" href={`/projects/${w.project?.id}`}>{w.project?.name}</EntityDetailsLink></b></div>
+                            <div className="row-detail-item"><span>Tower</span><b>{w.subproject?.name || '—'}</b></div>
+                            <div className="row-detail-item"><span>Vendor</span><b>{w.vendor?.name || '—'}</b></div>
+                            <div className="row-detail-item"><span>Order Date</span><b>{fmtDate(w.order_date)}</b></div>
+                            <div className="row-detail-item"><span>Expected</span><b>{fmtDate(w.expected_date)}</b></div>
+                            <div className="row-detail-item"><span>Type</span><span><span className="pill gray">{CAT_TYPES[w.category_type] || w.category_type}</span></span></div>
+                            <div className="row-detail-item"><span>Status</span><span>{statusBadge}</span></div>
+                            <div className="row-detail-item span-2"><span>Actions</span>{actions}</div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
               {orders.length === 0 && <tr><td colSpan={10}><div className="empty"><div className="big">🛒</div>No purchase orders found</div></td></tr>}
             </tbody>
           </table>

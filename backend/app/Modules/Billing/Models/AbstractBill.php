@@ -48,6 +48,11 @@ class AbstractBill extends Model
         return $this->hasMany(Invoice::class);
     }
 
+    public function taxBills(): HasMany
+    {
+        return $this->hasMany(TaxBill::class, 'abstract_bill_id');
+    }
+
     public function documents(): HasMany
     {
         return $this->hasMany(BillDocument::class);

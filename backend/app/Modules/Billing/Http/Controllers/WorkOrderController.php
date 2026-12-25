@@ -116,6 +116,7 @@ class WorkOrderController extends Controller
     public function store(Request $request)
     {
         $data = $this->validatePayload($request);
+        $this->assertApprovalConfigured((int) $data['project_id'], isset($data['subproject_id']) ? (int) $data['subproject_id'] : null);
         $this->assertWbsMatchesBudget($data);            // rule: WO WBS must be a sub-code of a budget WBS
 
         return DB::transaction(function () use ($data, $request) {
@@ -133,6 +134,28 @@ class WorkOrderController extends Controller
 
             return response()->json($wo->load(['items', 'project:id,name', 'subproject:id,name', 'vendor:id,name']), 201);
         });
+    }
+
+    private function assertApprovalConfigured(int $projectId, ?int $subprojectId): void
+    {
+        $flow = null;
+        if ($subprojectId) {
+            $flow = \App\Modules\Billing\Models\ApprovalFlow::where('project_id', $projectId)
+                ->where('subproject_id', $subprojectId)
+                ->first();
+        }
+        if (! $flow) {
+            $flow = \App\Modules\Billing\Models\ApprovalFlow::where('project_id', $projectId)
+                ->whereNull('subproject_id')
+                ->first();
+        }
+
+        $configured = $flow && (! ($flow->approval_required ?? true) || $flow->levels()->exists());
+        if (! $configured) {
+            throw ValidationException::withMessages([
+                'subproject_id' => 'Approval sequence is not set for this subproject. Set up Approvers first before creating a Work Order.',
+            ]);
+        }
     }
 
     /**
@@ -247,6 +270,7 @@ class WorkOrderController extends Controller
                 'amount' => $amount,
                 'retention_percent' => $it['retention_percent'] ?? 0,
                 'gst_percent' => $it['gst_percent'] ?? 0,
+                'tds_percent' => isset($it['tds_percent']) && $it['tds_percent'] !== '' ? (float) $it['tds_percent'] : null,
             ];
 
             $id = isset($it['id']) ? (int) $it['id'] : null;
@@ -357,7 +381,7 @@ class WorkOrderController extends Controller
 
         $iWbs = $find(['wbs']); $iDesc = $find(['description', 'desc']); $iUnit = $find(['unit']);
         $iQty = $find(['quantity', 'qty']); $iRate = $find(['rate']);
-        $iRet = $find(['retention']); $iGst = $find(['gst']);
+        $iRet = $find(['retention']); $iGst = $find(['gst']); $iTds = $find(['tds', 'tds %', 'tds_percent', 'tds percent']);
 
         $items = [];
         foreach ($rows as $r) {
@@ -372,6 +396,7 @@ class WorkOrderController extends Controller
 
             $ret = $this->parsePercent($iRet !== null ? ($r[$iRet] ?? 0) : 0);
             $gst = $this->parsePercent($iGst !== null ? ($r[$iGst] ?? 0) : 0);
+            $tds = $iTds !== null && trim((string) ($r[$iTds] ?? '')) !== '' ? $this->parsePercent($r[$iTds]) : null;
 
             $items[] = [
                 'wbs_code' => $wbs ?: null,
@@ -381,6 +406,7 @@ class WorkOrderController extends Controller
                 'rate' => $rate,
                 'retention_percent' => $ret,
                 'gst_percent' => $gst,
+                'tds_percent' => $tds,
             ];
         }
         return $items;
@@ -661,6 +687,7 @@ class WorkOrderController extends Controller
             'items.*.rate' => 'required|numeric|min:0',
             'items.*.retention_percent' => 'nullable|numeric|min:0|max:100',
             'items.*.gst_percent' => 'nullable|numeric|min:0|max:100',
+            'items.*.tds_percent' => 'nullable|numeric|min:0|max:100',
         ]);
         $this->assertSubprojectBelongsToProject($data['project_id'], $data['subproject_id']);
 
@@ -681,6 +708,7 @@ class WorkOrderController extends Controller
                 'quantity' => $it['quantity'], 'rate' => $it['rate'], 'amount' => $amount,
                 'retention_percent' => $it['retention_percent'] ?? 0,
                 'gst_percent' => $it['gst_percent'] ?? 0,
+                'tds_percent' => isset($it['tds_percent']) && $it['tds_percent'] !== '' ? (float) $it['tds_percent'] : null,
             ]);
         }
         return round($total, 2);

@@ -1,11 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { apiGet, apiPost, apiPut, apiDelete } from '@/lib/api';
 import { useToast, errMsg } from '@/components/Toast';
 import { loadOptions } from '@/lib/options';
 import { confirmAction } from '@/lib/sweet-alert';
 import { IcCheck, IcEdit, IcTrash, IcX } from '@/components/Icons';
+import { usePagedTable, useExpandableRows, TableToolbar, TablePager } from '@/components/DataTableControls';
 
 const EMPTY = { label: '', value: '', meta: '' };
 
@@ -31,6 +32,10 @@ export default function MasterList({ type, label, hint, one, kind = 'text' }) {
   }, [type, toast]);
 
   useEffect(() => { load(); }, [load]);
+
+  const searchFn = useCallback((it) => `${it.label || ''} ${it.value ?? ''} ${it.meta || ''}`, []);
+  const tbl = usePagedTable(items || [], searchFn, { defaultPageSize: 10 });
+  const exp = useExpandableRows();
 
   /** Runs one change, then refreshes this list and every dropdown that uses it; resolves to whether it worked. */
   const save = async (change) => {
@@ -90,49 +95,98 @@ export default function MasterList({ type, label, hint, one, kind = 'text' }) {
         </div>
       </form>
 
+      <TableToolbar table={tbl} placeholder={`Search ${one}…`} />
+
       <div className="table-wrap" style={{ borderTop: '1px solid var(--border)' }}>
-        <table className="tbl">
+        <table className="tbl responsive-tbl master-tbl">
           <thead>
-            <tr><th>Name</th>{kind === 'meta' && <th>Stored key</th>}<th style={{ width: 130 }}>In dropdowns</th><th style={{ width: 90 }} /></tr>
+            <tr>
+              <th>Name</th>
+              {kind === 'meta' && <th className="col-extra">Stored key</th>}
+              <th style={{ width: 120 }}>Active</th>
+              <th style={{ width: 88 }} />
+            </tr>
           </thead>
           <tbody>
-            {items?.map((it) => {
+            {tbl.rows.map((it) => {
               const editing = edit?.id === it.id;
+              const open = exp.isOpen(it.id);
+              const colSpan = kind === 'meta' ? 4 : 3;
               return (
-                <tr key={it.id}>
-                  <td className={it.is_active ? 'strong' : 'muted'}>
-                    {editing ? nameInput(edit, setEdit, { className: 'input sm', 'aria-label': `Change ${it.label}`, autoFocus: true, onKeyDown: onEditKey, style: kind === 'percent' ? { width: 120 } : undefined })
-                      : kind === 'percent' ? `${Number(it.value)}%` : it.label}
-                  </td>
-                  {kind === 'meta' && (
-                    <td className="mono muted">{editing ? keyInput(edit, setEdit, { className: 'input sm', onKeyDown: onEditKey }) : it.meta || '—'}</td>
+                <Fragment key={it.id}>
+                  <tr className={open ? 'row-expanded' : undefined}>
+                    <td className={it.is_active ? 'strong' : 'muted'}>
+                      <div className="row-primary-cell">
+                        {kind === 'meta' && (
+                          <button
+                            type="button"
+                            className={`row-toggle-btn${open ? ' open' : ''}`}
+                            onClick={() => exp.toggle(it.id)}
+                            aria-expanded={open}
+                            aria-label={open ? `Collapse ${it.label}` : `Expand ${it.label}`}
+                          >
+                            {open ? '−' : '+'}
+                          </button>
+                        )}
+                        <span className="row-primary-link" style={{ flex: 1 }}>
+                          {editing ? nameInput(edit, setEdit, { className: 'input sm', 'aria-label': `Change ${it.label}`, autoFocus: true, onKeyDown: onEditKey, style: kind === 'percent' ? { width: '100%', maxWidth: 120 } : { width: '100%' } })
+                            : kind === 'percent' ? `${Number(it.value)}%` : it.label}
+                        </span>
+                      </div>
+                    </td>
+                    {kind === 'meta' && (
+                      <td className="mono muted col-extra">{editing ? keyInput(edit, setEdit, { className: 'input sm', onKeyDown: onEditKey }) : it.meta || '—'}</td>
+                    )}
+                    <td>
+                      <button type="button" role="switch" aria-checked={it.is_active} aria-label={`Show ${it.label} in dropdowns`} title={it.is_active ? 'Hide from dropdowns' : 'Show in dropdowns'}
+                        className={`switch sm ${it.is_active ? 'on' : ''}`} style={{ display: 'block' }} disabled={busy} onClick={() => toggle(it)}><span className="knob" /></button>
+                    </td>
+                    <td>
+                      <div className="flex" style={{ gap: 5, justifyContent: 'flex-end' }}>
+                        {editing ? (
+                          <>
+                            <button type="button" className="btn xs primary icon-action" disabled={busy || !ready(edit)} aria-label="Save" title="Save" onClick={saveEdit}><IcCheck /></button>
+                            <button type="button" className="btn xs icon-action" aria-label="Cancel" title="Cancel" onClick={() => setEdit(null)}><IcX /></button>
+                          </>
+                        ) : (
+                          <>
+                            <button type="button" className="btn xs icon-action" aria-label={`Edit ${it.label}`} title="Edit" onClick={() => setEdit({ id: it.id, label: it.label, value: it.value ?? '', meta: it.meta || '' })}><IcEdit /></button>
+                            <button type="button" className="btn xs danger icon-action" disabled={busy} aria-label={`Delete ${it.label}`} title="Delete" onClick={() => del(it)}><IcTrash /></button>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                  {kind === 'meta' && open && (
+                    <tr className="row-detail">
+                      <td colSpan={colSpan}>
+                        <div className="row-detail-grid">
+                          <div className="row-detail-item span-2">
+                            <span>Stored key</span>
+                            {editing
+                              ? keyInput(edit, setEdit, { className: 'input sm', onKeyDown: onEditKey })
+                              : <b className="mono">{it.meta || '—'}</b>}
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
                   )}
-                  <td>
-                    <button type="button" role="switch" aria-checked={it.is_active} aria-label={`Show ${it.label} in dropdowns`} title={it.is_active ? 'Hide from dropdowns' : 'Show in dropdowns'}
-                      className={`switch sm ${it.is_active ? 'on' : ''}`} style={{ display: 'block' }} disabled={busy} onClick={() => toggle(it)}><span className="knob" /></button>
-                  </td>
-                  <td>
-                    <div className="flex" style={{ gap: 5, justifyContent: 'flex-end' }}>
-                      {editing ? (
-                        <>
-                          <button type="button" className="btn xs primary icon-action" disabled={busy || !ready(edit)} aria-label="Save" title="Save" onClick={saveEdit}><IcCheck /></button>
-                          <button type="button" className="btn xs icon-action" aria-label="Cancel" title="Cancel" onClick={() => setEdit(null)}><IcX /></button>
-                        </>
-                      ) : (
-                        <>
-                          <button type="button" className="btn xs icon-action" aria-label={`Edit ${it.label}`} title="Edit" onClick={() => setEdit({ id: it.id, label: it.label, value: it.value ?? '', meta: it.meta || '' })}><IcEdit /></button>
-                          <button type="button" className="btn xs danger icon-action" disabled={busy} aria-label={`Delete ${it.label}`} title="Delete" onClick={() => del(it)}><IcTrash /></button>
-                        </>
-                      )}
-                    </div>
-                  </td>
-                </tr>
+                </Fragment>
               );
             })}
-            {items?.length === 0 && <tr><td colSpan={4}><div className="empty">Nothing here yet. Add the first {one} above.</div></td></tr>}
+            {items && tbl.filteredCount === 0 && (
+              <tr>
+                <td colSpan={kind === 'meta' ? 4 : 3}>
+                  <div className="empty">
+                    {tbl.isFiltered ? `No matching ${one} found.` : `Nothing here yet. Add the first ${one} above.`}
+                  </div>
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
+      <TablePager table={tbl} />
     </div>
   );
 }

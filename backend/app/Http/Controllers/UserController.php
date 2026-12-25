@@ -19,7 +19,11 @@ class UserController extends Controller
             $q->where(fn ($w) => $w->where('name', 'like', "%{$s}%")->orWhere('email', 'like', "%{$s}%")->orWhere('username', 'like', "%{$s}%"));
         }
         if ($request->filled('user_type')) {
-            $q->where('user_type', $request->user_type);
+            if ($request->user_type === 'team') {
+                $q->whereIn('user_type', ['employee', 'admin']);
+            } elseif ($request->user_type !== 'all') {
+                $q->where('user_type', $request->user_type);
+            }
         }
         if ($this->shouldPaginate($request)) {
             $page = $this->paginateQuery($request, $q);

@@ -1,12 +1,13 @@
 'use client';
 import SearchableSelect from '@/components/SearchableSelect';
 
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { Fragment, useEffect, useState, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import AppShell from '@/components/AppShell';
 import PaginationControls from '@/components/PaginationControls';
 import EntityDetailsLink from '@/components/EntityDetailsLink';
 import Modal from '@/components/Modal';
+import { useExpandableRows, RowToggle } from '@/components/DataTableControls';
 import { api, apiGet, apiPost, apiPut, apiPatch, apiDelete } from '@/lib/api';
 import { useAuth, hasPerm } from '@/lib/auth';
 import { useToast, errMsg } from '@/components/Toast';
@@ -17,7 +18,7 @@ import { useWbsCodes } from '@/lib/wbs';
 import { confirmAction } from '@/lib/sweet-alert';
 import { IcCheckCircle, IcDownload, IcEdit, IcPlus, IcTrash, IcUpload, IcX } from '@/components/Icons';
 
-const emptyItem = () => ({ wbs_code: '', description: '', unit: '', quantity: 0, rate: 0, retention_percent: 0, gst_percent: 18 });
+const emptyItem = () => ({ wbs_code: '', description: '', unit: '', quantity: 0, rate: 0, retention_percent: 0, gst_percent: 18, tds_percent: '' });
 const CAT_TYPES = { material: 'Material', labour: 'Labour', material_labour: 'Material + Labour' };
 const normalizeWbs = (code) => String(code || '').trim().replace(/\s+/g, '').toUpperCase();
 const matchingBudgetHead = (wbsCode, heads) => {
@@ -31,11 +32,13 @@ const matchingBudgetHead = (wbsCode, heads) => {
 export default function WorkOrdersPage({ embedded = false, defaultProjectId = '', defaultSubprojectId = '', readOnly = false } = {}) {
   const { user } = useAuth();
   const toast = useToast();
+  const rowExp = useExpandableRows();
   const options = useOptions();
   const [orders, setOrders] = useState([]);
   const [meta, setMeta] = useState(null);
   const [page, setPage] = useState(1);
   const [vendors, setVendors] = useState([]);
+  const [clients, setClients] = useState([]);
   const [companies, setCompanies] = useState([]);
   const [projects, setProjects] = useState([]);
   const [subs, setSubs] = useState([]);
@@ -44,13 +47,18 @@ export default function WorkOrdersPage({ embedded = false, defaultProjectId = ''
   const [budgetWbsLoading, setBudgetWbsLoading] = useState(false);
   const [budgetWbsError, setBudgetWbsError] = useState('');
   const [modal, setModal] = useState(null);
+  const [wbsReloadKey, setWbsReloadKey] = useState(0);
+  const [wbsCreateModal, setWbsCreateModal] = useState(null); // null | { parentCode, suffix, description, rowIndex, error }
+  const [bcModal, setBcModal] = useState(null); // null | { name, client_id, gstin, error }
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [busy, setBusy] = useState(false);
   const fileRef = useRef(null);
   const savingRef = useRef(false);
 
-  const subCodes = useWbsCodes(modal?.subproject_id).filter((c) => c.depth > 0);
+  const allWbsCodes = useWbsCodes(modal?.subproject_id, wbsReloadKey);
+  const subCodes = allWbsCodes.filter((c) => c.depth > 0);
+  const canCreateWbs = hasPerm(user, 'masters', 'manage') || hasPerm(user, 'permissions', 'manage');
 
   const can = (a) => hasPerm(user, 'work_orders', a);
   const isVendor = user?.user_type === 'vendor';
@@ -71,16 +79,19 @@ export default function WorkOrdersPage({ embedded = false, defaultProjectId = ''
   useEffect(() => { load(); }, [load]);
 
   const loadFormOptions = async () => {
-    const [vendorResult, companyResult, projectResult] = await Promise.all([
+    const [vendorResult, clientResult, companyResult, projectResult] = await Promise.all([
       apiGet('/vendors?page=1&per_page=100'),
+      apiGet('/clients?page=1&per_page=100'),
       apiGet('/billing-companies?page=1&per_page=100'),
       apiGet('/projects?page=1&per_page=100'),
     ]);
     setVendors(vendorResult.data || []);
+    setClients(clientResult.data || []);
     setCompanies(companyResult.data || []);
     setProjects(projectResult.data || []);
     return {
       vendors: vendorResult.data || [],
+      clients: clientResult.data || [],
       companies: companyResult.data || [],
       projects: projectResult.data || [],
     };
@@ -134,9 +145,14 @@ export default function WorkOrdersPage({ embedded = false, defaultProjectId = ''
     let formOptions;
     try { formOptions = await loadFormOptions(); } catch (e) { toast(errMsg(e), 'err'); return; }
     const p0 = (defaultProjectId && formOptions.projects.find((p) => String(p.id) === String(defaultProjectId))) || formOptions.projects[0];
+    const p0ClientId = p0?.client_id ? Number(p0.client_id) : '';
+    const p0Company = p0ClientId
+      ? formOptions.companies.find((c) => Number(c.client_id) === p0ClientId)
+      : null;
     setModal({
       mode: 'manual',
-      project_id: p0?.id || '', subproject_id: defaultSubprojectId ? Number(defaultSubprojectId) : '', billing_company_id: formOptions.companies[0]?.id || '', vendor_id: formOptions.vendors[0]?.id || '',
+      project_id: p0?.id || '', subproject_id: defaultSubprojectId ? Number(defaultSubprojectId) : '',
+      client_id: p0ClientId, billing_company_id: p0Company?.id || '', vendor_id: formOptions.vendors[0]?.id || '',
       category: 'contractor', category_type: 'material_labour', reference_number: '',
       order_date: new Date().toISOString().slice(0, 10), expected_date: '',
       min_billing_limit: 0, billing_cycle: 'Monthly', payment_duration: '45 days',
@@ -149,9 +165,12 @@ export default function WorkOrdersPage({ embedded = false, defaultProjectId = ''
     try {
       [wo] = await Promise.all([apiGet(`/work-orders/${row.id}`), loadFormOptions()]);
     } catch (e) { toast(errMsg(e), 'err'); return; }
+    const woProj = projects.find((p) => Number(p.id) === Number(wo.project_id));
+    const woCompany = companies.find((c) => Number(c.id) === Number(wo.billing_company_id));
     setModal({
       id: wo.id, mode: 'manual', order_number: wo.order_number,
       project_id: wo.project_id, subproject_id: wo.subproject_id || '',
+      client_id: woProj?.client_id || woCompany?.client_id || '',
       billing_company_id: wo.billing_company_id || '', vendor_id: wo.vendor_id || '',
       category: wo.category || 'contractor', category_type: wo.category_type || 'material_labour',
       reference_number: wo.reference_number || '',
@@ -163,6 +182,7 @@ export default function WorkOrdersPage({ embedded = false, defaultProjectId = ''
         wbs_code: it.wbs_code || '', description: it.description || '', unit: it.unit || '',
         quantity: Number(it.quantity) || 0, rate: Number(it.rate) || 0,
         retention_percent: Number(it.retention_percent) || 0, gst_percent: Number(it.gst_percent) || 0,
+        tds_percent: it.tds_percent ?? '',
       })),
     });
   };
@@ -249,14 +269,117 @@ export default function WorkOrdersPage({ embedded = false, defaultProjectId = ''
       amount,
       gst: (amount * (Number(it.gst_percent) || 0)) / 100,
       retention: (amount * (Number(it.retention_percent) || 0)) / 100,
+      tds: (amount * (Number(it.tds_percent) || 0)) / 100,
     };
   };
   const totals = (modal?.items || []).reduce((acc, it) => {
     const c = calc(it);
-    acc.basic += c.amount; acc.gst += c.gst; acc.retention += c.retention;
+    acc.basic += c.amount; acc.gst += c.gst; acc.retention += c.retention; acc.tds += c.tds;
     if (it.description) acc.lines += 1;
     return acc;
-  }, { basic: 0, gst: 0, retention: 0, lines: 0 });
+  }, { basic: 0, gst: 0, retention: 0, tds: 0, lines: 0 });
+  const nextChildSuffix = (parentCode) => {
+    const prefix = `${normalizeWbs(parentCode)}.`;
+    const nums = subCodes
+      .filter((c) => normalizeWbs(c.code).startsWith(prefix))
+      .map((c) => {
+        const rest = String(c.code || '').slice(parentCode.length + 1);
+        const match = rest.match(/^(\d+)$/);
+        return match ? Number(match[1]) : 0;
+      })
+      .filter((n) => n > 0);
+    return String(nums.length ? Math.max(...nums) + 1 : 1);
+  };
+
+  const openWbsCreate = (rowIndex = null) => {
+    const parentCode = budgetWbsCodes[0] || '';
+    setWbsCreateModal({
+      parentCode,
+      suffix: parentCode ? nextChildSuffix(parentCode) : '1',
+      description: '',
+      rowIndex,
+      error: '',
+    });
+  };
+
+  const saveNewChildWbs = async () => {
+    if (!wbsCreateModal || !modal?.subproject_id || busy) return;
+    const parentCode = String(wbsCreateModal.parentCode || '').trim();
+    const suffix = String(wbsCreateModal.suffix || '').trim().replace(/^\.+/, '');
+    const description = String(wbsCreateModal.description || '').trim();
+    if (!parentCode) { setWbsCreateModal((p) => (p ? { ...p, error: 'Select a parent budget WBS code.' } : p)); return; }
+    if (!suffix) { setWbsCreateModal((p) => (p ? { ...p, error: 'Enter a child code suffix (e.g. 1).' } : p)); return; }
+    if (!description) { setWbsCreateModal((p) => (p ? { ...p, error: 'Enter a description.' } : p)); return; }
+    const fullCode = `${parentCode}.${suffix}`;
+    setBusy(true);
+    try {
+      await apiPost('/settings/wbs', {
+        subproject_id: Number(modal.subproject_id),
+        code: fullCode,
+        description,
+      });
+      setWbsReloadKey((k) => k + 1);
+      if (wbsCreateModal.rowIndex !== null && wbsCreateModal.rowIndex !== undefined) {
+        setItem(wbsCreateModal.rowIndex, { wbs_code: fullCode, description });
+      }
+      toast(`${fullCode} created`);
+      setWbsCreateModal(null);
+    } catch (e) {
+      const msg = errMsg(e);
+      setWbsCreateModal((p) => (p ? { ...p, error: msg } : p));
+      toast(msg, 'err');
+    } finally { setBusy(false); }
+  };
+
+  const openBcModal = () => {
+    const selectedProj = projects.find((p) => String(p.id) === String(modal?.project_id));
+    setBcModal({
+      name: '',
+      client_id: selectedProj?.client_id ? String(selectedProj.client_id) : '',
+      gstin: '',
+      error: '',
+    });
+  };
+
+  const saveBcModal = async () => {
+    if (!bcModal || busy) return;
+    const name = String(bcModal.name || '').trim();
+    const clientId = bcModal.client_id ? Number(bcModal.client_id) : null;
+    if (!clientId) {
+      setBcModal((p) => (p ? { ...p, error: 'Select or add a client first.' } : p));
+      return;
+    }
+    if (!name) {
+      setBcModal((p) => (p ? { ...p, error: 'Enter billing company name.' } : p));
+      return;
+    }
+    setBusy(true);
+    try {
+      const created = await apiPost('/billing-companies', {
+        name,
+        client_id: clientId,
+        gstin: String(bcModal.gstin || '').trim() || null,
+      });
+      setCompanies((prev) => [...prev, created].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''))));
+      setModal((prev) => (prev ? { ...prev, billing_company_id: created.id } : prev));
+      toast('Billing company added');
+      setBcModal(null);
+    } catch (e) {
+      const msg = errMsg(e);
+      setBcModal((p) => (p ? { ...p, error: msg } : p));
+      toast(msg, 'err');
+    } finally { setBusy(false); }
+  };
+
+  const allowedSubCodes = budgetWbsCodes.length > 0
+    ? subCodes.filter((c) => {
+        const code = normalizeWbs(c.code);
+        return budgetWbsCodes.some((budgetCode) => {
+          const head = normalizeWbs(budgetCode);
+          return head && code.startsWith(`${head}.`) && code.length > head.length + 1;
+        });
+      })
+    : subCodes;
   const unmatchedWbsRows = (modal?.items || []).flatMap((item, index) => {
     const code = normalizeWbs(item.wbs_code);
     if (!item.description || !code || budgetWbsCodes.length === 0) return [];
@@ -304,30 +427,75 @@ export default function WorkOrdersPage({ embedded = false, defaultProjectId = ''
 
       <div className="card">
         <div className="table-wrap">
-          <table className="tbl">
-            <thead><tr><th>Order Number</th><th>Project</th><th>Sub Project</th><th>Vendor</th><th>Order Date</th><th>Expected</th><th className="num">Total Amount</th><th>Type</th><th>Status</th><th style={{ width: 140 }}></th></tr></thead>
+          <table className="tbl responsive-tbl">
+            <thead>
+              <tr>
+                <th>Order Number</th>
+                <th className="col-extra">Project</th>
+                <th className="col-extra">Sub Project</th>
+                <th className="col-extra">Vendor</th>
+                <th className="col-extra">Order Date</th>
+                <th className="col-extra">Expected</th>
+                <th className="num">Total Amount</th>
+                <th className="col-extra">Type</th>
+                <th className="col-extra">Status</th>
+                <th className="col-extra" style={{ width: 140 }}></th>
+              </tr>
+            </thead>
             <tbody>
-              {orders.map((w) => (
-                <tr key={w.id}>
-                  <td className="strong mono" style={{ fontSize: 12.5 }}><Link className="hl-link mono" href={`/work-orders/${w.id}`} title="Open work order details">{w.order_number}</Link></td>
-                  <td><EntityDetailsLink entity="project" className="hl-link" href={`/projects/${w.project?.id}`}>{w.project?.name}</EntityDetailsLink></td>
-                  <td>{w.subproject?.id ? <EntityDetailsLink entity="subproject" className="hl-link" href={`/subprojects/${w.subproject.id}`}>{w.subproject.name}</EntityDetailsLink> : '—'}</td>
-                  <td>{w.vendor?.name}</td>
-                  <td>{fmtDate(w.order_date)}</td>
-                  <td>{fmtDate(w.expected_date)}</td>
-                  <td className="num strong">{inr(w.total_amount)}</td>
-                  <td><span className="pill gray">{CAT_TYPES[w.category_type]}</span></td>
-                  <td>{w.status === 'validated' ? <span className="pill green">{isVendor ? 'Approved' : 'Validated'}</span> : w.status === 'closed' ? <span className="pill gray">Closed</span> : <span className="pill amber">Draft</span>}</td>
-                  <td>
-                    <div className="flex" style={{ gap: 5 }}>
-                      <button className="btn xs icon-action" aria-label="Download work order PDF" title="Print / download PDF" onClick={() => window.open(`/work-orders/${w.id}?print=1`, '_blank')}><IcDownload /></button>
-                      {!readOnly && !isVendor && can('edit') && <button className="btn xs icon-action" aria-label="Edit work order" title="Edit work order" onClick={() => openEdit(w)}><IcEdit /></button>}
-                      {!readOnly && !isVendor && can('validate') && w.status === 'draft' && <button className="btn xs green icon-action" aria-label="Validate work order" title="Validate work order" onClick={() => setStatus(w, 'validated')}><IcCheckCircle /></button>}
-                      {!readOnly && !isVendor && can('delete') && <button className="btn xs danger icon-action" aria-label="Delete work order" title="Delete work order" onClick={() => del(w)}><IcTrash /></button>}
-                    </div>
-                  </td>
-                </tr>
-              ))}
+              {orders.map((w) => {
+                const open = rowExp.isOpen(w.id);
+                const statusBadge = w.status === 'validated'
+                  ? <span className="pill green">{isVendor ? 'Approved' : 'Validated'}</span>
+                  : w.status === 'closed'
+                    ? <span className="pill gray">Closed</span>
+                    : <span className="pill amber">Draft</span>;
+                const actions = (
+                  <div className="flex" style={{ gap: 5, flexWrap: 'wrap' }}>
+                    <button className="btn xs icon-action" aria-label="Download work order PDF" title="Print / download PDF" onClick={() => window.open(`/work-orders/${w.id}?print=1`, '_blank')}><IcDownload /></button>
+                    {!readOnly && !isVendor && can('edit') && <button className="btn xs icon-action" aria-label="Edit work order" title="Edit work order" onClick={() => openEdit(w)}><IcEdit /></button>}
+                    {!readOnly && !isVendor && can('validate') && w.status === 'draft' && <button className="btn xs green icon-action" aria-label="Validate work order" title="Validate work order" onClick={() => setStatus(w, 'validated')}><IcCheckCircle /></button>}
+                    {!readOnly && !isVendor && can('delete') && <button className="btn xs danger icon-action" aria-label="Delete work order" title="Delete work order" onClick={() => del(w)}><IcTrash /></button>}
+                  </div>
+                );
+                return (
+                  <Fragment key={w.id}>
+                    <tr className={open ? 'row-expanded' : undefined}>
+                      <td className="strong mono" style={{ fontSize: 12.5 }}>
+                        <div className="row-primary-cell">
+                          <RowToggle open={open} onClick={() => rowExp.toggle(w.id)} label={w.order_number} />
+                          <Link className="hl-link mono row-primary-link" href={`/work-orders/${w.id}`} title="Open work order details">{w.order_number}</Link>
+                        </div>
+                      </td>
+                      <td className="col-extra"><EntityDetailsLink entity="project" className="hl-link" href={`/projects/${w.project?.id}`}>{w.project?.name}</EntityDetailsLink></td>
+                      <td className="col-extra">{w.subproject?.id ? <EntityDetailsLink entity="subproject" className="hl-link" href={`/subprojects/${w.subproject.id}`}>{w.subproject.name}</EntityDetailsLink> : '—'}</td>
+                      <td className="col-extra">{w.vendor?.name}</td>
+                      <td className="col-extra">{fmtDate(w.order_date)}</td>
+                      <td className="col-extra">{fmtDate(w.expected_date)}</td>
+                      <td className="num strong">{inr(w.total_amount)}</td>
+                      <td className="col-extra"><span className="pill gray">{CAT_TYPES[w.category_type]}</span></td>
+                      <td className="col-extra">{statusBadge}</td>
+                      <td className="col-extra">{actions}</td>
+                    </tr>
+                    {open && (
+                      <tr className="row-detail">
+                        <td colSpan={10}>
+                          <div className="row-detail-grid">
+                            <div className="row-detail-item"><span>Project</span><b><EntityDetailsLink entity="project" className="hl-link" href={`/projects/${w.project?.id}`}>{w.project?.name}</EntityDetailsLink></b></div>
+                            <div className="row-detail-item"><span>Sub Project</span><b>{w.subproject?.id ? <EntityDetailsLink entity="subproject" className="hl-link" href={`/subprojects/${w.subproject.id}`}>{w.subproject.name}</EntityDetailsLink> : '—'}</b></div>
+                            <div className="row-detail-item"><span>Vendor</span><b>{w.vendor?.name || '—'}</b></div>
+                            <div className="row-detail-item"><span>Order Date</span><b>{fmtDate(w.order_date)}</b></div>
+                            <div className="row-detail-item"><span>Expected</span><b>{fmtDate(w.expected_date)}</b></div>
+                            <div className="row-detail-item"><span>Type</span><span><span className="pill gray">{CAT_TYPES[w.category_type]}</span></span></div>
+                            <div className="row-detail-item"><span>Status</span><span>{statusBadge}</span></div>
+                            <div className="row-detail-item span-2"><span>Actions</span>{actions}</div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
               {orders.length === 0 && <tr><td colSpan={10}><div className="empty"><div className="big">📋</div>No work orders found</div></td></tr>}
             </tbody>
           </table>
@@ -340,7 +508,11 @@ export default function WorkOrdersPage({ embedded = false, defaultProjectId = ''
           footer={<><button className="btn" onClick={() => setModal(null)}>Cancel</button><button className="btn primary" disabled={busy} onClick={save}>{busy ? <span className="spinner" /> : modal.id ? 'Save Changes' : 'Create Work Order'}</button></>}>
           <div className="form-grid" style={{ marginBottom: 16 }}>
             <div className="field"><label>Project *</label>
-              <SearchableSelect className="input" disabled={!!modal.id || !!defaultProjectId} value={modal.project_id} onChange={(e) => setModal({ ...modal, project_id: e.target.value, subproject_id: '' })}>
+              <SearchableSelect className="input" disabled={!!modal.id || !!defaultProjectId} value={modal.project_id} onChange={(e) => {
+                const nextProjId = e.target.value;
+                const nextProj = projects.find((p) => String(p.id) === String(nextProjId));
+                setModal({ ...modal, project_id: nextProjId, subproject_id: '', client_id: nextProj?.client_id || '', billing_company_id: '' });
+              }}>
                 {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </SearchableSelect>
             </div>
@@ -350,15 +522,63 @@ export default function WorkOrdersPage({ embedded = false, defaultProjectId = ''
                 {subs.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </SearchableSelect>
             </div>
-            <div className="field"><label>Billing Company</label>
-              <SearchableSelect className="input" value={modal.billing_company_id} onChange={(e) => setModal({ ...modal, billing_company_id: e.target.value })}>
-                {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </SearchableSelect>
-            </div>
+            {(() => {
+              const selectedProj = projects.find((p) => String(p.id) === String(modal.project_id));
+              const projClientId = selectedProj?.client_id ? Number(selectedProj.client_id) : null;
+              const filteredCompanies = projClientId
+                ? companies.filter((c) => Number(c.client_id) === projClientId)
+                : companies;
+              const hasCurrentCompany = !modal.billing_company_id || filteredCompanies.some((c) => Number(c.id) === Number(modal.billing_company_id));
+              const companyOptions = hasCurrentCompany
+                ? filteredCompanies
+                : [...filteredCompanies, ...companies.filter((c) => Number(c.id) === Number(modal.billing_company_id))];
+              return (
+                <div className="field">
+                  <label>Billing Company</label>
+                  <div className="asel">
+                    <SearchableSelect
+                      className="input"
+                      value={modal.billing_company_id || ''}
+                      onChange={(e) => setModal({ ...modal, billing_company_id: e.target.value })}
+                    >
+                      <option value="">— Select —</option>
+                      {companyOptions.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}{c.client?.name ? ` (${c.client.name})` : ''}
+                        </option>
+                      ))}
+                    </SearchableSelect>
+                    {hasPerm(user, 'billing_companies', 'create') && (
+                      <button
+                        type="button"
+                        className="asel-btn"
+                        aria-label="Add billing company"
+                        title="Add billing company (with client relation)"
+                        onClick={openBcModal}
+                      >
+                        <IcPlus />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
             <div className="field"><label>Vendor *</label>
-              <SearchableSelect className="input" value={modal.vendor_id} onChange={(e) => setModal({ ...modal, vendor_id: e.target.value })}>
-                {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
-              </SearchableSelect>
+              <AddableSelect
+                value={modal.vendor_id || ''}
+                options={vendors}
+                labelKey="name"
+                allowAdd={hasPerm(user, 'vendors', 'create')}
+                addTitle="Add vendor"
+                placeholder="— Select —"
+                onAdd={async ({ label }) => {
+                  const created = await apiPost('/vendors', { name: label });
+                  setVendors((prev) => [...prev, created].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''))));
+                  toast('Vendor added');
+                  return created;
+                }}
+                onChange={(v) => setModal({ ...modal, vendor_id: v || '' })}
+              />
             </div>
             <div className="field"><label>Category</label>
               <SearchableSelect className="input" value={modal.category} onChange={(e) => setModal({ ...modal, category: e.target.value })}>
@@ -474,7 +694,7 @@ export default function WorkOrdersPage({ embedded = false, defaultProjectId = ''
               onClick={() => fileRef.current?.click()}>
               <div style={{ fontSize: 24 }}>📄</div>
               <div className="strong" style={{ marginTop: 2 }}>{modal.file ? modal.file.name : 'Click to choose .xlsx / .xls / .csv'}</div>
-              <div className="hint">Header row: WBS | Description | Unit | Quantity | Rates | Retention % | GST %.</div>
+              <div className="hint">Header row: WBS | Description | Unit | Quantity | Rates | Retention % | GST % | TDS % (optional).</div>
               {modal.fileNote && <div className="pill green" style={{ marginTop: 8 }}>✓ {modal.fileNote}</div>}
               {modal.fileError && <div className="wbs-validation-error" role="alert" style={{ marginTop: 8 }}>{modal.fileError}</div>}
             </div>
@@ -482,35 +702,114 @@ export default function WorkOrdersPage({ embedded = false, defaultProjectId = ''
 
           {modal.mode === 'manual' && (
             <>
-              <datalist id="sub-codes">{subCodes.map((c) => <option key={c.id} value={c.code}>{c.description}</option>)}</datalist>
-              <div className="table-wrap card" style={{ boxShadow: 'none', maxHeight: 320, overflowY: 'auto' }}>
+              {modal.subproject_id && budgetWbsCodes.length > 0 && allowedSubCodes.length === 0 && (
+                <div className="flex-between mb8" style={{ gap: 10, flexWrap: 'wrap', padding: '8px 12px', border: '1px solid var(--amber)', borderRadius: 8 }}>
+                  <span className="hint" style={{ color: 'var(--amber)' }}>
+                    No child WBS codes found under this tower&apos;s budget heads yet.
+                  </span>
+                  {canCreateWbs ? (
+                    <button type="button" className="btn xs primary" onClick={() => openWbsCreate(0)}>+ Create child WBS</button>
+                  ) : (
+                    <Link className="hl-link" style={{ fontSize: 12.5 }} href="/settings/wbs?tab=wbs">Open Heads &amp; WBS</Link>
+                  )}
+                </div>
+              )}
+              <div className="table-wrap card" style={{ boxShadow: 'none', maxHeight: 340, overflowY: 'auto' }}>
                 <table className="tbl">
-                  <thead><tr><th style={{ width: 170 }}>WBS</th><th>Description</th><th style={{ width: 125 }}>Unit</th><th style={{ width: 85 }}>Qty</th><th style={{ width: 95 }}>Rate</th><th style={{ width: 125 }}>Retention %</th><th style={{ width: 125 }}>GST %</th><th className="num">Amount</th><th></th></tr></thead>
+                  <thead>
+                    <tr>
+                      <th style={{ minWidth: 185 }}>
+                        <div className="flex-between" style={{ gap: 6 }}>
+                          <span>WBS</span>
+                          {canCreateWbs && modal.subproject_id && budgetWbsCodes.length > 0 && (
+                            <button type="button" className="hl-link" style={{ background: 'none', border: 0, padding: 0, fontSize: 11, fontWeight: 700, cursor: 'pointer', textTransform: 'none' }}
+                              onClick={() => openWbsCreate(null)}>+ New</button>
+                          )}
+                        </div>
+                      </th>
+                      <th style={{ minWidth: 200 }}>Description</th>
+                      <th style={{ width: 120 }}>Unit</th>
+                      <th style={{ minWidth: 74 }}>Qty</th>
+                      <th style={{ minWidth: 90 }}>Rate</th>
+                      <th style={{ width: 108 }}>Retention %</th>
+                      <th style={{ width: 102 }}>GST %</th>
+                      <th style={{ width: 88 }}>TDS %</th>
+                      <th className="num" style={{ minWidth: 95 }}>Amount</th>
+                      <th></th>
+                    </tr>
+                  </thead>
                   <tbody>
                     {modal.items.map((it, i) => {
                       const c = calc(it);
+                      const hasRowCode = !it.wbs_code || allowedSubCodes.some((sc) => sc.code === it.wbs_code);
+                      const hasSelectedWbs = !!it.wbs_code;
                       return (
                         <tr key={i}>
-                          <td><input className="input sm" list="sub-codes" value={it.wbs_code || ''} onChange={(e) => setItem(i, { wbs_code: e.target.value })} onBlur={() => fillDescription(i)} placeholder="PL-Bldg-1" /></td>
-                          <td><input className="input sm" value={it.description} onChange={(e) => setItem(i, { description: e.target.value })} placeholder="Description of work" /></td>
+                          <td>
+                            <SearchableSelect
+                              className="input sm mono"
+                              style={{ minWidth: 175 }}
+                              value={it.wbs_code || ''}
+                              onChange={(e) => {
+                                const nextCode = e.target.value;
+                                const nextObj = allowedSubCodes.find((sc) => sc.code === nextCode) || subCodes.find((sc) => sc.code === nextCode);
+                                setItem(i, {
+                                  wbs_code: nextCode,
+                                  description: nextCode ? (nextObj?.description || '') : '',
+                                });
+                              }}
+                            >
+                              <option value="">
+                                {allowedSubCodes.length ? '— Select WBS —' : 'No child WBS codes'}
+                              </option>
+                              {!hasRowCode && it.wbs_code && (
+                                <option value={it.wbs_code}>{it.wbs_code}</option>
+                              )}
+                              {allowedSubCodes.map((sc) => (
+                                <option key={sc.id} value={sc.code}>{sc.code}</option>
+                              ))}
+                            </SearchableSelect>
+                          </td>
+                          <td>
+                            <input
+                              className="input sm"
+                              style={{ minWidth: 200 }}
+                              value={it.description}
+                              readOnly={hasSelectedWbs}
+                              title={hasSelectedWbs ? 'Auto-filled from selected WBS code (read-only)' : undefined}
+                              onChange={(e) => { if (!hasSelectedWbs) setItem(i, { description: e.target.value }); }}
+                              placeholder={hasSelectedWbs ? 'Auto-filled from WBS' : 'Select WBS to auto-fill'}
+                            />
+                          </td>
                           <td>
                             <AddableSelect size="sm" value={it.unit || ''} valueKey="label" options={options.unit}
-                              addType="unit" addTitle="Add unit" placeholder="—"
+                              allowAdd={false} placeholder="—"
                               onChange={(v) => setItem(i, { unit: v })} />
                           </td>
-                          <td><input className="input sm" type="number" value={it.quantity} onChange={(e) => setItem(i, { quantity: e.target.value })} /></td>
-                          <td><input className="input sm" type="number" value={it.rate} onChange={(e) => setItem(i, { rate: e.target.value })} /></td>
+                          <td><input className="input sm" style={{ minWidth: 68 }} type="number" step="any" value={it.quantity} onChange={(e) => setItem(i, { quantity: e.target.value })} /></td>
+                          <td><input className="input sm" style={{ minWidth: 84 }} type="number" step="any" value={it.rate} onChange={(e) => setItem(i, { rate: e.target.value })} /></td>
                           <td>
                             <AddableSelect size="sm" value={it.retention_percent} valueKey="value" options={options.retention_rate}
-                              addType="retention_rate" addKind="percent" addTitle="Add retention %" placeholder="—"
+                              allowAdd={false} placeholder="—"
                               onChange={(v) => setItem(i, { retention_percent: v === '' ? 0 : Number(v) })} />
                           </td>
                           <td>
                             <AddableSelect size="sm" value={it.gst_percent} valueKey="value" options={options.gst_rate}
-                              addType="gst_rate" addKind="percent" addTitle="Add GST %" placeholder="—"
+                              allowAdd={false} placeholder="—"
                               onChange={(v) => setItem(i, { gst_percent: v === '' ? 0 : Number(v) })} />
                           </td>
-                          <td className="num">{inr(c.amount, false)}<div className="muted" style={{ fontSize: 10.5 }}>+GST {inr(c.gst, false)}</div></td>
+                          <td>
+                            <select className="input sm" aria-label="TDS %" value={it.tds_percent ?? ''}
+                              onChange={(e) => setItem(i, { tds_percent: e.target.value === '' ? '' : Number(e.target.value) })}>
+                              <option value="">—</option>
+                              {(options.tds_rate || []).map((r) => <option key={r.id} value={r.value}>{Number(r.value)}%</option>)}
+                            </select>
+                          </td>
+                          <td className="num">
+                            {inr(c.amount, false)}
+                            <div className="muted" style={{ fontSize: 10.5 }}>+GST {inr(c.gst, false)}</div>
+                            {c.tds > 0 && <div className="muted" style={{ fontSize: 10.5 }}>−TDS {inr(c.tds, false)}</div>}
+                          </td>
                           <td><button type="button" className="btn xs danger icon-action" aria-label="Remove BOQ row" title="Remove BOQ row" onClick={() => removeItem(i)}><IcX /></button></td>
                         </tr>
                       );
@@ -525,6 +824,7 @@ export default function WorkOrdersPage({ embedded = false, defaultProjectId = ''
                   <div><div className="k">Basic</div><div className="v">{inr(totals.basic)}</div></div>
                   <div><div className="k">GST</div><div className="v">{inr(totals.gst)}</div></div>
                   <div><div className="k">Retention</div><div className="v">−{inr(totals.retention)}</div></div>
+                  <div><div className="k">TDS</div><div className="v">−{inr(totals.tds)}</div></div>
                   <div><div className="k">BOQ Total</div><div className="v big">{inr(totals.basic)}</div></div>
                 </div>
               </div>
@@ -532,6 +832,143 @@ export default function WorkOrdersPage({ embedded = false, defaultProjectId = ''
           )}
         </Modal>
       )}
+
+      {wbsCreateModal && (
+        <Modal
+          title="Create Child WBS Code"
+          onClose={() => setWbsCreateModal(null)}
+          footer={
+            <>
+              <button type="button" className="btn" onClick={() => setWbsCreateModal(null)}>Cancel</button>
+              <button type="button" className="btn primary" disabled={busy} onClick={saveNewChildWbs}>
+                {busy ? <span className="spinner" /> : 'Save WBS'}
+              </button>
+            </>
+          }
+        >
+          <div className="form-grid">
+            <div className="field span-full">
+              <label>Parent budget WBS code <span className="req" aria-hidden="true">*</span></label>
+              <SearchableSelect
+                className="input mono"
+                value={wbsCreateModal.parentCode}
+                onChange={(e) => {
+                  const nextParent = e.target.value;
+                  setWbsCreateModal((p) => (p ? { ...p, parentCode: nextParent, suffix: nextParent ? nextChildSuffix(nextParent) : '', error: '' } : p));
+                }}
+              >
+                <option value="">Select parent budget WBS…</option>
+                {budgetWbsCodes.map((code) => (
+                  <option key={code} value={code}>{code}</option>
+                ))}
+              </SearchableSelect>
+            </div>
+            <div className="field span-full">
+              <label htmlFor="wo-child-wbs-suffix">Child WBS code <span className="req" aria-hidden="true">*</span></label>
+              <div className="flex" style={{ gap: 6, alignItems: 'center' }}>
+                <span className="mono muted" style={{ whiteSpace: 'nowrap' }}>{wbsCreateModal.parentCode || 'PARENT'}.</span>
+                <input
+                  id="wo-child-wbs-suffix"
+                  className="input mono"
+                  value={wbsCreateModal.suffix}
+                  onChange={(e) => setWbsCreateModal((p) => (p ? { ...p, suffix: e.target.value, error: '' } : p))}
+                  placeholder="1"
+                />
+              </div>
+              <div className="hint">Full code: <b className="mono">{wbsCreateModal.parentCode || 'PARENT'}.{wbsCreateModal.suffix || '1'}</b></div>
+            </div>
+            <div className="field span-full">
+              <label htmlFor="wo-child-wbs-desc">Description <span className="req" aria-hidden="true">*</span></label>
+              <input
+                id="wo-child-wbs-desc"
+                className="input"
+                value={wbsCreateModal.description}
+                onChange={(e) => setWbsCreateModal((p) => (p ? { ...p, description: e.target.value, error: '' } : p))}
+                placeholder="e.g. Foundation excavation in soft soil"
+              />
+            </div>
+            {wbsCreateModal.error && (
+              <div className="field span-full">
+                <div className="field-error" role="alert">{wbsCreateModal.error}</div>
+              </div>
+            )}
+          </div>
+        </Modal>
+      )}
+
+      {bcModal && (() => {
+        const selectedProj = projects.find((p) => String(p.id) === String(modal?.project_id));
+        const projClientId = selectedProj?.client_id ? Number(selectedProj.client_id) : null;
+        return (
+          <Modal
+            title="Add Billing Company"
+            onClose={() => setBcModal(null)}
+            footer={
+              <>
+                <button type="button" className="btn" onClick={() => setBcModal(null)}>Cancel</button>
+                <button type="button" className="btn primary" disabled={busy} onClick={saveBcModal}>
+                  {busy ? <span className="spinner" /> : 'Save Billing Company'}
+                </button>
+              </>
+            }
+          >
+            <div className="form-grid">
+              <div className="field span-full">
+                <div className="hint">
+                  Relation: <b>{selectedProj?.name || 'Project'}</b> → <b>Client</b> → <b>Billing Company</b>
+                </div>
+              </div>
+              <div className="field span-full">
+                <label>
+                  Client <span className="req" aria-hidden="true">*</span>
+                  {projClientId ? <span className="muted" style={{ fontWeight: 400 }}> (linked to {selectedProj?.name})</span> : null}
+                </label>
+                <AddableSelect
+                  value={bcModal.client_id || ''}
+                  options={clients}
+                  labelKey="name"
+                  disabled={!!projClientId}
+                  allowAdd={!projClientId && hasPerm(user, 'clients', 'create')}
+                  addTitle="Add client"
+                  placeholder="— Select client —"
+                  onAdd={async ({ label }) => {
+                    const created = await apiPost('/clients', { name: label });
+                    setClients((prev) => [...prev, created].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''))));
+                    toast('Client added');
+                    return created;
+                  }}
+                  onChange={(v) => setBcModal((p) => (p ? { ...p, client_id: v || '', error: '' } : p))}
+                />
+              </div>
+              <div className="field span-full">
+                <label htmlFor="wo-bc-name">Billing company name <span className="req" aria-hidden="true">*</span></label>
+                <input
+                  id="wo-bc-name"
+                  className="input"
+                  value={bcModal.name}
+                  onChange={(e) => setBcModal((p) => (p ? { ...p, name: e.target.value, error: '' } : p))}
+                  placeholder="e.g. ABC Infra Pvt. Ltd."
+                />
+              </div>
+              <div className="field span-full">
+                <label htmlFor="wo-bc-gstin">GSTIN <span className="muted" style={{ fontWeight: 400 }}>(optional)</span></label>
+                <input
+                  id="wo-bc-gstin"
+                  className="input mono"
+                  value={bcModal.gstin}
+                  onChange={(e) => setBcModal((p) => (p ? { ...p, gstin: e.target.value.toUpperCase() } : p))}
+                  placeholder="e.g. 27AABCU9603R1ZM"
+                />
+              </div>
+              {bcModal.error && (
+                <div className="field span-full">
+                  <div className="field-error" role="alert">{bcModal.error}</div>
+                </div>
+              )}
+            </div>
+          </Modal>
+        );
+      })()}
     </>
   );
 

@@ -16,6 +16,7 @@ export default function TaxBillDetailPage() {
   const toast = useToast();
   const [bill, setBill] = useState(null);
   const [messages, setMessages] = useState([]);
+  const [events, setEvents] = useState([]);
   const [message, setMessage] = useState('');
   const [messageKind, setMessageKind] = useState('observation');
   const [sendingMessage, setSendingMessage] = useState(false);
@@ -32,17 +33,28 @@ export default function TaxBillDetailPage() {
 
   useEffect(() => { load(); }, [load]);
 
-  const loadMessages = useCallback(async () => {
+  const loadMessages = useCallback(async (silent = false) => {
     if (!bill?.abstract_bill_id || !bill.can_observe) return;
     try {
-      const abstract = await apiGet(`/bills/${bill.abstract_bill_id}`);
+      const abstract = await apiGet(`/bills/${bill.abstract_bill_id}?scope=bill`, silent ? { silent: true } : undefined);
       setMessages(abstract.messages || []);
+      setEvents(abstract.events || []);
     } catch (e) {
-      toast(errMsg(e), 'err');
+      if (!silent) toast(errMsg(e), 'err');
     }
   }, [bill?.abstract_bill_id, bill?.can_observe, toast]);
 
   useEffect(() => { loadMessages(); }, [loadMessages]);
+
+  // Silent background polling for real-time Tax Bill chat & observations.
+  useEffect(() => {
+    if (!bill?.abstract_bill_id || !bill.can_observe) return undefined;
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      loadMessages(true);
+    }, 4000);
+    return () => clearInterval(interval);
+  }, [bill?.abstract_bill_id, bill?.can_observe, loadMessages]);
 
   useEffect(() => {
     if (search?.get('tab') === 'chat' && bill?.can_observe) {
@@ -71,9 +83,10 @@ export default function TaxBillDetailPage() {
     if (!message.trim() || sendingMessage) return;
     setSendingMessage(true);
     try {
-      await apiPost(`/bills/${bill.abstract_bill_id}/messages`, { body: message.trim(), kind: messageKind });
-      const abstract = await apiGet(`/bills/${bill.abstract_bill_id}`);
+      await apiPost(`/bills/${bill.abstract_bill_id}/messages`, { body: message.trim(), kind: messageKind, scope: 'bill' });
+      const abstract = await apiGet(`/bills/${bill.abstract_bill_id}?scope=bill`);
       setMessages(abstract.messages || []);
+      setEvents(abstract.events || []);
       setMessage('');
     } catch (e) { toast(errMsg(e), 'err'); }
     finally { setSendingMessage(false); }
@@ -234,43 +247,126 @@ export default function TaxBillDetailPage() {
         </div>
       )}
 
-      {canObserve && <div className="card card-pad mb14" id="bill-chat" ref={chatRef}>
-        <h3 className="card-title"><IcChat /> Observations &amp; Chat</h3>
-        <div className="card-sub">Latest five messages are shown first. Use Details to expand the full conversation.</div>
-        <div className="flex" style={{ gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-          <div className="seg">
-            <button type="button" className={messageKind === 'observation' ? 'on' : ''} onClick={() => setMessageKind('observation')}>Observation</button>
-            <button type="button" className={messageKind === 'message' ? 'on' : ''} onClick={() => setMessageKind('message')}>Message</button>
-          </div>
-          <textarea className="input" rows={2} maxLength={2000} style={{ flex: 1, minWidth: 220 }}
-            placeholder={messageKind === 'observation' ? 'Write a new observation…' : 'Write a message…'}
-            value={message} onChange={(e) => setMessage(e.target.value)} />
-          <button type="button" className={`btn ${messageKind === 'observation' ? 'warning' : 'primary'}`}
-            disabled={sendingMessage || !message.trim()} onClick={sendMessage}>
-            {sendingMessage ? <span className="spinner" /> : <><IcSend /> {messageKind === 'observation' ? 'Add Observation' : 'Send'}</>}
-          </button>
-        </div>
-        <div style={{ maxHeight: 420, overflowY: 'auto', marginBottom: 12 }}>
-          {messages.length
-            ? (showAllMessages ? messages : messages.slice(0, 5)).map((item) => (
-              <div key={item.id} className={item.kind === 'observation' ? 'obs-card' : 'msg-bubble'}>
-                <div className="meta">
-                  {item.kind === 'observation' && <span className="pill amber" style={{ fontSize: 10 }}>OBSERVATION</span>}
-                  <b>{item.sender || 'Member'}</b>
-                  <span className="pill gray" style={{ fontSize: 10, textTransform: 'capitalize' }}>{item.sender_type}</span>
-                  <span style={{ marginLeft: 'auto' }}>{fmtDateTime(item.created_at)}</span>
-                </div>
-                <div style={{ whiteSpace: 'pre-wrap' }}>{item.body}</div>
+      {canObserve && (
+        <div className="card chat-card mb14" id="bill-chat" ref={chatRef}>
+          <div className="chat-card-head">
+            <div>
+              <h3 className="card-title flex" style={{ gap: 8, alignItems: 'center' }}>
+                <IcChat />
+                <span>Bill Observations &amp; Chat</span>
+                <span className="chat-live-badge" title="Auto-updates every 4 seconds without refresh">
+                  <i className="chat-live-dot" /> Live
+                </span>
+              </h3>
+              <div className="card-sub" style={{ marginBottom: 0 }}>
+                Separate from Abstract chat. Only observations and messages for this Tax Bill appear here.
               </div>
-            ))
-            : <div className="empty">No observations or messages yet.</div>}
+            </div>
+            {messages.length > 5 && (
+              <button className="btn xs" type="button" onClick={() => setShowAllMessages((show) => !show)}>
+                {showAllMessages ? 'Show latest 5' : `Details · Show all (${messages.length})`}
+              </button>
+            )}
+          </div>
+
+          <div className="chat-composer">
+            <div className="seg chat-mode-seg">
+              <button type="button" className={messageKind === 'message' ? 'on' : ''} onClick={() => setMessageKind('message')}>Message</button>
+              <button type="button" className={messageKind === 'observation' ? 'on' : ''} onClick={() => setMessageKind('observation')}>Observation</button>
+            </div>
+            <div className="chat-composer-input-row">
+              <input
+                className="input"
+                maxLength={2000}
+                placeholder={messageKind === 'observation' ? 'Write a new Bill observation…' : 'Write a Bill message…'}
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && message.trim() && sendMessage()}
+              />
+              <button
+                type="button"
+                className={`btn ${messageKind === 'observation' ? 'warning' : 'primary'}`}
+                disabled={sendingMessage || !message.trim()}
+                onClick={sendMessage}
+              >
+                {sendingMessage ? <span className="spinner" /> : <><IcSend /> {messageKind === 'observation' ? 'Add' : 'Send'}</>}
+              </button>
+            </div>
+          </div>
+
+          <div className="chat-thread">
+            {messages.length
+              ? (showAllMessages ? messages : messages.slice(0, 5)).map((item) => {
+                const mine = Number(item.sender_id) === Number(user?.id);
+                const isObs = (item.kind || 'message') === 'observation';
+                const initials = String(item.sender || '?').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+                if (isObs) {
+                  return (
+                    <div key={item.id} className="chat-obs">
+                      <div className="chat-obs-head">
+                        <span className="pill red" style={{ fontSize: 10 }}>OBSERVATION</span>
+                        <b>{item.sender || 'Member'}</b>
+                        <span className="pill gray" style={{ fontSize: 9.5, textTransform: 'capitalize' }}>{item.sender_type}</span>
+                        <span className="chat-time">{fmtDateTime(item.created_at)}</span>
+                      </div>
+                      <div className="chat-obs-body">{item.body}</div>
+                    </div>
+                  );
+                }
+                return (
+                  <div key={item.id} className={`chat-row${mine ? ' mine' : ''}`}>
+                    {!mine && <span className="chat-avatar">{initials}</span>}
+                    <div className={`chat-bubble${mine ? ' mine' : ''}`}>
+                      <div className="chat-bubble-meta">
+                        <b>{mine ? 'You' : (item.sender || 'Member')}</b>
+                        {!mine && <span className="pill gray" style={{ fontSize: 9.5, textTransform: 'capitalize' }}>{item.sender_type}</span>}
+                        <span className="chat-time">{fmtDateTime(item.created_at)}</span>
+                      </div>
+                      <div className="chat-bubble-body">{item.body}</div>
+                    </div>
+                  </div>
+                );
+              })
+              : <div className="empty" style={{ padding: '24px 16px' }}>No Bill observations or messages yet.</div>}
+          </div>
+
+          {messages.length > 5 && (
+            <div style={{ padding: '10px 18px', borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'center' }}>
+              <button type="button" className="btn sm" onClick={() => setShowAllMessages((show) => !show)}>
+                {showAllMessages ? 'Show latest 5' : `Details · Show all chat (${messages.length})`}
+              </button>
+            </div>
+          )}
         </div>
-        {messages.length > 5 && (
-          <button type="button" className="btn sm" onClick={() => setShowAllMessages((show) => !show)}>
-            {showAllMessages ? 'Show latest 5' : 'Details · Show all chat'}
-          </button>
-        )}
-      </div>}
+      )}
+
+      <div className="card card-pad">
+        <h3 className="card-title">Bill Activity Timeline</h3>
+        <div className="card-sub">Separate audit log of actions, approvals, observations, and messages on this Tax Bill</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
+          {approvals.filter((a) => a.acted_at).map((a) => (
+            <div key={`appr-${a.level}`} style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', padding: '9px 0', borderBottom: '1px dashed var(--border)' }}>
+              <span className={`pill ${a.status === 'approved' ? 'green' : a.status === 'rejected' ? 'red' : 'gray'}`} style={{ textTransform: 'capitalize' }}>
+                L{a.level} {a.status}
+              </span>
+              <span style={{ flex: 1, minWidth: 160 }}>
+                {a.approver}{a.remarks ? ` — ${a.remarks}` : ''}
+              </span>
+              <span className="muted" style={{ fontSize: 12 }}>{fmtDateTime(a.acted_at)}</span>
+            </div>
+          ))}
+          {events.map((e, i) => (
+            <div key={e.id} style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-start', padding: '9px 0', borderBottom: i < events.length - 1 ? '1px dashed var(--border)' : 'none' }}>
+              <span className="pill blue" style={{ height: 'fit-content', textTransform: 'capitalize' }}>{e.action.replace(/_/g, ' ')}</span>
+              <span style={{ flex: 1, minWidth: 160 }}>{e.description}</span>
+              <span className="muted" style={{ fontSize: 12 }}>{fmtDateTime(e.created_at)}</span>
+            </div>
+          ))}
+          {!events.length && !approvals.some((a) => a.acted_at) && (
+            <div className="empty">No Bill activity recorded yet.</div>
+          )}
+        </div>
+      </div>
     </AppShell>
   );
 }

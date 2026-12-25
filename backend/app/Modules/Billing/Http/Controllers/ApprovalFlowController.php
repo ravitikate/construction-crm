@@ -88,7 +88,7 @@ class ApprovalFlowController extends Controller
 
     private function resolveFlow(int $projectId, ?int $subprojectId): ?ApprovalFlow
     {
-        $query = ApprovalFlow::with('levels.user:id,name,email,designation');
+        $query = ApprovalFlow::with(['levels.user:id,name,email,designation_id', 'levels.user.designation:id,name']);
         if ($subprojectId) {
             $sub = (clone $query)->where('project_id', $projectId)->where('subproject_id', $subprojectId)->first();
             if ($sub) {

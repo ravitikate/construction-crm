@@ -15,7 +15,7 @@ class SubprojectController extends Controller
 {
     public function index(Request $request)
     {
-        $q = Subproject::with(['project:id,name,short_code,building_type_id', 'members:id,name,email,user_type'])
+        $q = Subproject::with(['project:id,name,short_code,building_type_id', 'members:id,name,email,user_type,role_id', 'members.role:id,name'])
             ->orderBy('name')->orderBy('id');
         if ($request->filled('project_id')) {
             $q->where('project_id', $request->project_id);
@@ -31,8 +31,10 @@ class SubprojectController extends Controller
                 ->whereIn('subproject_id', $items->pluck('id'))
                 ->get(['subproject_id', 'budget_head_id'])
                 ->groupBy('subproject_id');
-            $page['data'] = $items->map(function ($item) use ($headMap) {
+            $approvalMap = $this->loadApprovalLevelsMap($items->pluck('id')->all(), $items->pluck('project_id')->unique()->all());
+            $page['data'] = $items->map(function ($item) use ($headMap, $approvalMap) {
                 $item['budget_head_ids'] = ($headMap[$item['id']] ?? collect())->pluck('budget_head_id')->map(fn ($id) => (int) $id)->values()->all();
+                $item['approval_levels'] = $approvalMap[$item['id']] ?? $approvalMap['project:'.$item['project_id']] ?? [];
                 return $item;
             })->values()->all();
             return response()->json($page);
@@ -43,10 +45,71 @@ class SubprojectController extends Controller
             ->whereIn('subproject_id', $subs->pluck('id'))
             ->get(['subproject_id', 'budget_head_id'])
             ->groupBy('subproject_id');
+        $approvalMap = $this->loadApprovalLevelsMap($subs->pluck('id')->all(), $subs->pluck('project_id')->unique()->all());
         foreach ($subs as $sub) {
             $sub->setAttribute('budget_head_ids', ($headMap[$sub->id] ?? collect())->pluck('budget_head_id')->map(fn ($id) => (int) $id)->values()->all());
+            $sub->setAttribute('approval_levels', $approvalMap[$sub->id] ?? $approvalMap['project:'.$sub->project_id] ?? []);
         }
         return response()->json($subs);
+    }
+
+    private function loadApprovalLevelsMap(array $subIds, array $projectIds): array
+    {
+        if (empty($subIds) && empty($projectIds)) {
+            return [];
+        }
+        if (! Schema::hasTable('approval_flows') || ! Schema::hasTable('approval_levels')) {
+            return [];
+        }
+
+        $flows = DB::table('approval_flows')
+            ->where(function ($q) use ($subIds, $projectIds) {
+                if (! empty($subIds)) {
+                    $q->whereIn('subproject_id', $subIds);
+                }
+                if (! empty($projectIds)) {
+                    $q->orWhere(function ($pq) use ($projectIds) {
+                        $pq->whereNull('subproject_id')->whereIn('project_id', $projectIds);
+                    });
+                }
+            })
+            ->get(['id', 'project_id', 'subproject_id', 'approval_required']);
+
+        if ($flows->isEmpty()) {
+            return [];
+        }
+
+        $levels = DB::table('approval_levels as afl')
+            ->leftJoin('users as u', 'u.id', '=', 'afl.user_id')
+            ->leftJoin('roles as r', 'r.id', '=', 'u.role_id')
+            ->whereIn('afl.approval_flow_id', $flows->pluck('id'))
+            ->orderBy('afl.level')
+            ->get([
+                'afl.approval_flow_id',
+                'afl.level',
+                'afl.user_id',
+                'afl.designation',
+                'afl.time_limit',
+                'afl.time_unit',
+                'u.name as user_name',
+                'r.name as role_name',
+            ])
+            ->groupBy('approval_flow_id');
+
+        $map = [];
+        foreach ($flows as $flow) {
+            $key = $flow->subproject_id ? (int) $flow->subproject_id : 'project:'.$flow->project_id;
+            $map[$key] = ($levels[$flow->id] ?? collect())->map(fn ($lvl) => [
+                'level' => (int) $lvl->level,
+                'user_id' => (int) $lvl->user_id,
+                'user_name' => $lvl->user_name,
+                'role' => $lvl->role_name ?: $lvl->designation ?: null,
+                'time_limit' => (int) $lvl->time_limit,
+                'time_unit' => $lvl->time_unit,
+            ])->values()->all();
+        }
+
+        return $map;
     }
 
     /**
@@ -78,7 +141,15 @@ class SubprojectController extends Controller
         abort_if($request->user()->user_type === 'vendor', 403, 'Subproject details are not available to vendor accounts.');
         abort_unless($request->user()->hasPermission('subprojects', 'view'), 403, "You don't have permission to view tower details.");
 
-        $subproject->load(['project:id,name,short_code,location', 'members:id,name,email,user_type']);
+        $subproject->load([
+            'project:id,name,short_code,location',
+            'members:id,name,email,user_type,role_id,department_id,designation_id',
+            'members.role:id,name',
+            'members.department:id,name',
+            'members.designation:id,name',
+        ]);
+        $approvalMap = $this->loadApprovalLevelsMap([$subproject->id], [$subproject->project_id]);
+        $subproject->setAttribute('approval_levels', $approvalMap[$subproject->id] ?? $approvalMap['project:'.$subproject->project_id] ?? []);
 
         $payload = [
             'project' => null,

@@ -64,6 +64,7 @@ class PurchaseOrderController extends Controller
     public function store(Request $request)
     {
         $data = $this->validatePayload($request);
+        $this->assertApprovalConfigured((int) $data['project_id'], isset($data['subproject_id']) ? (int) $data['subproject_id'] : null);
         $this->assertWbsMatchesBudget($data);
 
         return DB::transaction(function () use ($data, $request) {
@@ -81,6 +82,33 @@ class PurchaseOrderController extends Controller
 
             return response()->json($po->load(['items', 'project:id,name', 'subproject:id,name', 'vendor:id,name']), 201);
         });
+    }
+
+    private function assertApprovalConfigured(int $projectId, ?int $subprojectId): void
+    {
+        if (! \Illuminate\Support\Facades\Schema::hasTable('approval_flows') || ! \Illuminate\Support\Facades\Schema::hasTable('approval_levels')) {
+            return;
+        }
+        $flow = null;
+        if ($subprojectId) {
+            $flow = DB::table('approval_flows')
+                ->where('project_id', $projectId)
+                ->where('subproject_id', $subprojectId)
+                ->first(['id', 'approval_required']);
+        }
+        if (! $flow) {
+            $flow = DB::table('approval_flows')
+                ->where('project_id', $projectId)
+                ->whereNull('subproject_id')
+                ->first(['id', 'approval_required']);
+        }
+
+        $configured = $flow && (! ($flow->approval_required ?? true) || DB::table('approval_levels')->where('approval_flow_id', $flow->id)->exists());
+        if (! $configured) {
+            throw ValidationException::withMessages([
+                'subproject_id' => 'Approval sequence is not set for this subproject. Set up Approvers first before creating a Purchase Order.',
+            ]);
+        }
     }
 
     public function update(Request $request, PurchaseOrder $purchaseOrder)

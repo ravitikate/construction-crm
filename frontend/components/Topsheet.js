@@ -52,21 +52,21 @@ export default function Topsheet({ ts }) {
   return (
     <div className="topsheet-wrap print-area">
       <style>{`
-        .topsheet-wrap { background: #fff; border: 1px solid #e2e6ee; border-radius: 10px; padding: 22px 24px; overflow-x: auto; }
-        .ts-title { text-align: center; font-size: 16px; font-weight: 800; margin: 4px 0 14px; letter-spacing: .02em; }
-        .ts-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
-        .ts-tbl td { border: 1px solid #cfd6e0; padding: 6px 8px; vertical-align: middle; }
+        .topsheet-wrap { background: #fff; color: #1c2430; border: 1px solid #e2e6ee; border-radius: 10px; padding: 22px 24px; overflow-x: auto; }
+        .ts-title { text-align: center; font-size: 16px; font-weight: 800; color: #1c2430; margin: 4px 0 14px; letter-spacing: .02em; }
+        .ts-tbl { width: 100%; border-collapse: collapse; font-size: 12px; color: #1c2430; }
+        .ts-tbl td { border: 1px solid #cfd6e0; padding: 6px 8px; vertical-align: middle; color: #1c2430; }
         .ts-k { color: #333; background: #fbfcfd; }
         .ts-nm { color: #1c2430; }
         .ts-head td { background: #8a8f98; color: #fff; font-weight: 800; letter-spacing: .03em; font-size: 11px; text-transform: uppercase; border-color: #7b8089; }
         .ts-lbl { color: #333; width: 22%; background: #fbfcfd; }
-        .ts-val { text-align: right; white-space: nowrap; }
+        .ts-val { text-align: right; white-space: nowrap; color: #1c2430; font-variant-numeric: tabular-nums; }
         .ts-strong td { font-weight: 800; }
-        .ts-total td { background: #f1f3f6; font-weight: 800; }
-        .ts-net td.ts-lbl { background: #e8edf5; }
-        .ts-note td { font-size: 11px; font-weight: 700; letter-spacing: .02em; }
+        .ts-total td { background: #f1f3f6; color: #1c2430; font-weight: 800; }
+        .ts-net td.ts-lbl { background: #e8edf5; color: #1c2430; }
+        .ts-note td { font-size: 11px; font-weight: 700; letter-spacing: .02em; color: #1c2430; }
         .ts-checked { display: grid; grid-template-columns: repeat(5, 1fr); border: 1px solid #cfd6e0; border-top: none; }
-        .ts-checked div { padding: 8px 8px 26px; font-size: 11px; font-weight: 700; border-right: 1px solid #cfd6e0; }
+        .ts-checked div { padding: 8px 8px 26px; font-size: 11px; font-weight: 700; color: #1c2430; border-right: 1px solid #cfd6e0; }
         .ts-checked div:last-child { border-right: none; }
         .ts-checked div span { display: block; font-weight: 400; color: #667; margin-top: 8px; }
         @media print {

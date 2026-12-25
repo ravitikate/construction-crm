@@ -14,8 +14,8 @@ export function setToken(t) {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
-export async function api(path, { method = 'GET', body, formData } = {}) {
-  const isDataLoad = method.toUpperCase() === 'GET';
+export async function api(path, { method = 'GET', body, formData, silent = false } = {}) {
+  const isDataLoad = method.toUpperCase() === 'GET' && !silent;
   if (isDataLoad) beginDataLoad();
   try {
     const token = getToken();
@@ -49,7 +49,7 @@ export async function api(path, { method = 'GET', body, formData } = {}) {
   }
 }
 
-export const apiGet = (p) => api(p);
+export const apiGet = (p, opts) => api(p, opts);
 export const apiPost = (p, body) => api(p, { method: 'POST', body });
 export const apiPostForm = (p, formData) => api(p, { method: 'POST', formData });
 export const apiPut = (p, body) => api(p, { method: 'PUT', body });

@@ -4,6 +4,7 @@ use App\Modules\Billing\Http\Controllers\AbstractBillController;
 use App\Modules\Billing\Http\Controllers\ApprovalFlowController;
 use App\Modules\Billing\Http\Controllers\BudgetController;
 use App\Modules\Billing\Http\Controllers\NotificationController;
+use App\Modules\Billing\Http\Controllers\OrderDateExtensionController;
 use App\Modules\Billing\Http\Controllers\TaxBillController;
 use App\Modules\Billing\Http\Controllers\WorkOrderController;
 use Illuminate\Support\Facades\Route;
@@ -44,6 +45,11 @@ Route::middleware(['api', 'auth:sanctum', 'module:billing'])->prefix('api')->gro
     Route::patch('/work-orders/{workOrder}/status', [WorkOrderController::class, 'setStatus'])->middleware('permission:work_orders.validate');
     Route::delete('/work-orders/{workOrder}', [WorkOrderController::class, 'destroy'])->middleware('permission:work_orders.delete');
 
+    // Work Order / Purchase Order expected date extension requests
+    Route::get('/date-extensions', [OrderDateExtensionController::class, 'index']);
+    Route::post('/date-extensions', [OrderDateExtensionController::class, 'store']);
+    Route::post('/date-extensions/{extension}/act', [OrderDateExtensionController::class, 'act']);
+
     // Tax Bills are distinct records from Abstracts.
     Route::get('/tax-bills', [TaxBillController::class, 'index']);
     Route::get('/tax-bills/{taxBill}', [TaxBillController::class, 'show'])->whereNumber('taxBill');
@@ -64,6 +70,7 @@ Route::middleware(['api', 'auth:sanctum', 'module:billing'])->prefix('api')->gro
     Route::post('/bills/{abstractBill}/submit', [AbstractBillController::class, 'submit']);
     Route::post('/bills/{abstractBill}/act', [AbstractBillController::class, 'act']);
     Route::post('/bills/{abstractBill}/debit-note', [AbstractBillController::class, 'saveDebit']);
+    Route::delete('/bills/{abstractBill}/debit-note', [AbstractBillController::class, 'deleteDebit']);
     Route::post('/bills/{abstractBill}/messages', [AbstractBillController::class, 'message']);
     Route::post('/bills/{abstractBill}/holds/{hold}/release', [AbstractBillController::class, 'releaseHold']);
     Route::post('/bills/{abstractBill}/invoice', [AbstractBillController::class, 'submitInvoice']);

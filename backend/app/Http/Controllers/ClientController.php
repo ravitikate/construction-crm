@@ -12,7 +12,7 @@ class ClientController extends Controller
 {
     public function index(Request $request)
     {
-        $q = Client::withCount('billingCompanies')->orderBy('name')->orderBy('id');
+        $q = Client::with('loginUser:id,name,username,email,phone,client_id')->withCount('billingCompanies')->orderBy('name')->orderBy('id');
         if ($request->filled('search')) {
             $search = $request->search;
             $q->where('name', 'like', "%{$search}%");
@@ -61,6 +61,11 @@ class ClientController extends Controller
 
     public function update(Request $request, Client $client)
     {
+        $loginUser = $client->loginUser()->first();
+        $usernameRule = $loginUser
+            ? 'nullable|string|max:60|unique:users,username,'.$loginUser->id
+            : 'nullable|string|max:60|unique:users,username';
+
         $data = $request->validate([
             'name' => 'required|string|max:255',
             'location_id' => \App\Support\ModuleRegistry::enabled('settings') ? 'nullable|exists:master_options,id' : 'nullable|integer',
@@ -69,10 +74,42 @@ class ClientController extends Controller
             'gstin' => 'nullable|string|max:30',
             'address' => 'nullable|string',
             'is_active' => 'nullable|boolean',
+            'username' => $usernameRule,
+            'password' => 'nullable|string|min:6',
         ]);
         $client->update($data);
+
+        $hasUsername = ! empty($data['username']);
+        $hasPassword = ! empty($data['password']);
+        if ($loginUser) {
+            $userUpdates = [
+                'name' => $data['name'],
+                'email' => $data['email'] ?? null,
+                'phone' => $data['phone'] ?? null,
+            ];
+            if ($hasUsername) {
+                $userUpdates['username'] = $data['username'];
+            }
+            if ($hasPassword) {
+                $userUpdates['password'] = Hash::make($data['password']);
+            }
+            $loginUser->update($userUpdates);
+        } elseif ($hasUsername && $hasPassword) {
+            User::create([
+                'name' => $data['name'],
+                'username' => $data['username'],
+                'email' => $data['email'] ?? null,
+                'phone' => $data['phone'] ?? null,
+                'password' => Hash::make($data['password']),
+                'user_type' => 'client',
+                'client_id' => $client->id,
+            ]);
+        } elseif ($hasUsername || $hasPassword) {
+            return response()->json(['message' => 'Enter both username and password to create a login account.'], 422);
+        }
+
         \App\Services\ActivityLogger::log('client.updated', "Client {$client->name} updated", $client);
-        return response()->json($client);
+        return response()->json($client->load('loginUser:id,name,username,email,phone,client_id'));
     }
 
     public function destroy(Client $client)

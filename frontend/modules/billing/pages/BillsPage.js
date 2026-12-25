@@ -1,13 +1,14 @@
 'use client';
 import SearchableSelect from '@/components/SearchableSelect';
 
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { Fragment, useEffect, useState, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import AppShell from '@/components/AppShell';
 import PaginationControls from '@/components/PaginationControls';
 import EntityDetailsLink from '@/components/EntityDetailsLink';
 import Modal from '@/components/Modal';
+import { useExpandableRows, RowToggle } from '@/components/DataTableControls';
 import { apiGet, apiPost } from '@/lib/api';
 import { useAuth, hasPerm } from '@/lib/auth';
 import { useToast, errMsg } from '@/components/Toast';
@@ -84,6 +85,8 @@ export default function BillsPage({ embedded = false, defaultProjectId = '', def
   const { user } = useAuth();
   const router = useRouter();
   const toast = useToast();
+  const rowExp = useExpandableRows();
+  const taxExp = useExpandableRows();
   const [bills, setBills] = useState([]);
   const [taxBills, setTaxBills] = useState([]);
   const [abstractMeta, setAbstractMeta] = useState(null);
@@ -190,103 +193,237 @@ export default function BillsPage({ embedded = false, defaultProjectId = '', def
         <button type="button" className={view==='abstract'?'on':''} onClick={()=>{setView('abstract');setPage(1);}}>Abstract ({bills.length} shown)</button>
         <button type="button" className={view==='bill'?'on':''} onClick={()=>{setView('bill');setPage(1);}}>Bill ({taxBills.length} shown)</button>
       </div>
-      {view === 'bill' ? <div className="card"><div className="table-wrap"><table className="tbl"><thead><tr><th>Bill Number</th><th>Tax Invoice No.</th><th>Project / Subproject</th><th>Vendor</th><th>Date</th><th className="num">Amount</th><th>Approval / Current status</th><th>Actions</th></tr></thead><tbody>
-        {taxBills.map((b) => <tr key={b.id}>
-          <td><Link className="hl-link mono" href={`/tax-bills/${b.id}`}>{b.bill_number}</Link></td>
-          <td>{b.invoice_number}</td><td>{b.project||'—'} / {b.subproject||'—'}</td><td>{b.vendor||'—'}</td><td>{fmtDate(b.invoice_date)}</td>
-          <td className="num">{inr(b.total_amount)}</td><td><TaxBillWorkStatus bill={b} /></td>
-          <td><div className="flex" style={{ gap: 5, flexWrap: 'wrap' }}>
-            {!readOnly && b.can_approve && <button className="btn xs green" aria-label="Approve Bill" disabled={actingBillId !== null} onClick={() => actOnTaxBill(b, 'approve')}><IcCheckCircle /> Approve Bill</button>}
-            {!readOnly && b.can_observe && <Link className="btn xs warning" href={`/tax-bills/${b.id}?tab=chat`}><IcChat size={15} /> Observation</Link>}
-            {!readOnly && b.can_reject && <button className="btn xs danger-solid" aria-label="Reject Bill" disabled={actingBillId !== null} onClick={() => { setRejectingTaxBill(b); setTaxRejectReason(''); }}><IcXCircle /> Reject Bill</button>}
-            <Link className="btn xs icon-action primary" href={`/tax-bills/${b.id}`} title="Open bill details" aria-label="Open bill details"><IcEye /></Link>
-          </div></td>
-        </tr>)}
-        {!taxBills.length&&<tr><td colSpan={8}><div className="empty">No tax Bills submitted yet. Approved Abstracts appear here after the vendor submits a tax invoice.</div></td></tr>}
+      {view === 'bill' ? <div className="card"><div className="table-wrap"><table className="tbl responsive-tbl"><thead><tr><th>Bill / Invoice</th><th className="col-extra">Project / Vendor</th><th className="col-extra" style={{ whiteSpace: 'nowrap' }}>Date</th><th className="num" style={{ whiteSpace: 'nowrap' }}>Amount</th><th className="col-extra">Approval Status</th><th className="col-extra" style={{ width: 92 }}>Actions</th></tr></thead><tbody>
+        {taxBills.map((b) => {
+          const open = taxExp.isOpen(b.id);
+          const billHref = b.abstract_bill_id ? `/bills/${b.abstract_bill_id}` : `/tax-bills/${b.id}`;
+          const actions = (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, auto)', gap: 5, justifyContent: 'start' }}>
+              {!readOnly && b.can_approve && (
+                <button className="btn xs green icon-action" title="Approve Bill" aria-label="Approve Bill" disabled={actingBillId !== null} onClick={() => actOnTaxBill(b, 'approve')}>
+                  <IcCheckCircle />
+                </button>
+              )}
+              {!readOnly && b.can_reject && (
+                <button className="btn xs danger-solid icon-action" title="Reject Bill" aria-label="Reject Bill" disabled={actingBillId !== null} onClick={() => { setRejectingTaxBill(b); setTaxRejectReason(''); }}>
+                  <IcXCircle />
+                </button>
+              )}
+              {!readOnly && b.can_observe && (
+                <Link className="btn xs warning icon-action" href={`${billHref}?tab=bill`} title="Bill observations & chat" aria-label="Bill observations & chat">
+                  <IcChat size={14} />
+                </Link>
+              )}
+              {!readOnly && b.can_debit && b.abstract_bill_id && (
+                <Link className="btn xs icon-action" href={`/bills/${b.abstract_bill_id}?tab=bill&debit=1`} title="Add / edit debit details" aria-label="Add / edit debit details">
+                  <IcEdit />
+                </Link>
+              )}
+              <Link className="btn xs primary icon-action" href={billHref} title="Open bill details" aria-label="Open bill details">
+                <IcEye />
+              </Link>
+            </div>
+          );
+          return (
+            <Fragment key={b.id}>
+              <tr className={open ? 'row-expanded' : undefined}>
+                <td>
+                  <div className="row-primary-cell">
+                    <RowToggle open={open} onClick={() => taxExp.toggle(b.id)} label={b.bill_number} />
+                    <div className="row-primary-link" style={{ minWidth: 0 }}>
+                      <Link className="hl-link mono" style={{ fontSize: 12, overflowWrap: 'anywhere' }} href={billHref}>{b.bill_number}</Link>
+                      <div className="flex" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 3 }}>
+                        {b.invoice_number && <span className="muted" style={{ fontSize: 11.5 }}>Inv: {b.invoice_number}</span>}
+                        {(() => {
+                          const cur = b.status === 'in_approval' ? (b.approvals || []).find((a) => a.status === 'pending') : null;
+                          const pill = b.status === 'approved' ? 'green' : b.status === 'in_approval' ? 'amber' : 'red';
+                          const text = cur
+                            ? `In Approval · L${cur.level} ${cur.approver || ''}`.trim()
+                            : String(b.status || '').replace(/_/g, ' ');
+                          return <span className={`pill ${pill}`} style={{ fontSize: 10, padding: '1px 7px', textTransform: 'capitalize' }}>{text}</span>;
+                        })()}
+                      </div>
+                    </div>
+                  </div>
+                </td>
+                <td className="col-extra">
+                  <div className="strong" style={{ fontSize: 12.5 }}>{b.project || '—'} / {b.subproject || '—'}</div>
+                  <div className="muted" style={{ fontSize: 11.5 }}>{b.vendor || '—'}</div>
+                </td>
+                <td className="col-extra" style={{ whiteSpace: 'nowrap' }}>{fmtDate(b.invoice_date)}</td>
+                <td className="num strong" style={{ whiteSpace: 'nowrap' }}>{inr(b.total_amount)}</td>
+                <td className="col-extra"><TaxBillWorkStatus bill={b} /></td>
+                <td className="col-extra">{actions}</td>
+              </tr>
+              {open && (
+                <tr className="row-detail">
+                  <td colSpan={6}>
+                    <div className="row-detail-grid">
+                      <div className="row-detail-item"><span>Tax Invoice No.</span><b>{b.invoice_number || '—'}</b></div>
+                      <div className="row-detail-item"><span>Date</span><b>{fmtDate(b.invoice_date)}</b></div>
+                      <div className="row-detail-item"><span>Project / Subproject</span><b>{b.project || '—'} / {b.subproject || '—'}</b></div>
+                      <div className="row-detail-item"><span>Vendor</span><b>{b.vendor || '—'}</b></div>
+                      <div className="row-detail-item"><span>Status</span><TaxBillWorkStatus bill={b} /></div>
+                      <div className="row-detail-item">
+                        <span>Actions</span>
+                        <div className="flex" style={{ gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
+                          {!readOnly && b.can_approve && (
+                            <button className="btn xs green icon-action" title="Approve Bill" aria-label="Approve Bill" disabled={actingBillId !== null} onClick={() => actOnTaxBill(b, 'approve')}>
+                              <IcCheckCircle />
+                            </button>
+                          )}
+                          {!readOnly && b.can_reject && (
+                            <button className="btn xs danger-solid icon-action" title="Reject Bill" aria-label="Reject Bill" disabled={actingBillId !== null} onClick={() => { setRejectingTaxBill(b); setTaxRejectReason(''); }}>
+                              <IcXCircle />
+                            </button>
+                          )}
+                          {!readOnly && b.can_observe && (
+                            <Link className="btn xs warning icon-action" href={`${billHref}?tab=bill`} title="Bill observations & chat" aria-label="Bill observations & chat">
+                              <IcChat size={14} />
+                            </Link>
+                          )}
+                          {!readOnly && b.can_debit && b.abstract_bill_id && (
+                            <Link className="btn xs icon-action" href={`/bills/${b.abstract_bill_id}?tab=bill&debit=1`} title="Add / edit debit details" aria-label="Add / edit debit details">
+                              <IcEdit />
+                            </Link>
+                          )}
+                          <Link className="btn xs primary icon-action" href={billHref} title="Open bill details" aria-label="Open bill details">
+                            <IcEye />
+                          </Link>
+                        </div>
+                      </div>
+                    </div>
+                  </td>
+                </tr>
+              )}
+            </Fragment>
+          );
+        })}
+        {!taxBills.length&&<tr><td colSpan={6}><div className="empty">No tax Bills submitted yet. Approved Abstracts appear here after the vendor submits a tax invoice.</div></td></tr>}
       </tbody></table></div><PaginationControls meta={taxMeta} itemCount={taxBills.length} onPageChange={setPage} /></div> : <>
-      <div className="stat-grid">
-        <div className="stat"><div className="lbl">Bills shown</div><div className="val">{filtered.length}</div></div>
-        <div className="stat green"><div className="lbl">Approved — this page</div><div className="val" style={{ fontSize: 18 }}>{inr(totals.net)}</div></div>
-        <div className="stat amber"><div className="lbl">In pipeline — this page</div><div className="val" style={{ fontSize: 18 }}>{inr(totals.pend)}</div></div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, marginBottom: 14 }}>
+        <div className="card" style={{ padding: '10px 12px', minWidth: 0 }}>
+          <div className="muted" style={{ fontSize: 10.5, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.03em' }}>Shown</div>
+          <div className="strong" style={{ fontSize: 17, marginTop: 2 }}>{filtered.length}</div>
+        </div>
+        <div className="card" style={{ padding: '10px 12px', minWidth: 0, borderColor: 'color-mix(in srgb, var(--green) 35%, var(--border))' }}>
+          <div className="muted" style={{ fontSize: 10.5, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.03em' }}>Approved</div>
+          <div className="strong" style={{ fontSize: 15, marginTop: 2, color: 'var(--green)', overflowWrap: 'anywhere' }}>{inr(totals.net)}</div>
+        </div>
+        <div className="card" style={{ padding: '10px 12px', minWidth: 0, borderColor: 'color-mix(in srgb, var(--amber) 35%, var(--border))' }}>
+          <div className="muted" style={{ fontSize: 10.5, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.03em' }}>Pipeline</div>
+          <div className="strong" style={{ fontSize: 15, marginTop: 2, color: 'var(--amber)', overflowWrap: 'anywhere' }}>{inr(totals.pend)}</div>
+        </div>
       </div>
 
       <div className="card">
         <div className="table-wrap">
-          <table className="tbl bills-tbl">
+          <table className="tbl bills-tbl responsive-tbl">
             <thead>
               <tr>
-                <th style={{ width: 34 }}>#</th>
+                <th className="col-extra" style={{ width: 34 }}>#</th>
                 <th>Bill Number</th>
-                <th>Project</th>
-                {!isVendor && <th>Vendor</th>}
-                <th>Bill Date</th>
+                <th className="col-extra">Project</th>
+                {!isVendor && <th className="col-extra">Vendor</th>}
+                <th className="col-extra">Bill Date</th>
                 <th className="num">Total</th>
-                <th style={{ width: 210 }}>Work Status</th>
-                <th>Debit Details</th>
-                <th>Observation</th>
-                <th style={{ width: 250 }}>Actions</th>
+                <th className="col-extra" style={{ width: 210 }}>Work Status</th>
+                <th className="col-extra">Debit Details</th>
+                <th className="col-extra">Observation</th>
+                <th className="col-extra" style={{ width: 250 }}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {filtered.map((b, idx) => {
+                const open = rowExp.isOpen(b.id);
                 const paid = Number(b.paid_amount) || 0;
                 const unp = Math.max(0, (Number(b.net_payable) || 0) - paid);
                 const obs = Number(b.observations_count) || 0;
                 const unreadMessages = Math.max(0, Number(b.messages_count || 0) - (readChats[b.id] ? Number(b.messages_count || 0) : 0));
                 const canApprove = b.status === 'in_approval' && b.can_approve;
                 const canReject = b.status === 'in_approval' && b.can_reject;
-                const canEditDebit = (b.status === 'in_approval' && (user?.is_admin || hasPerm(user, 'bills', 'debit')))
+                const canEditDebit = (['in_approval', 'abstract_approved', 'bill_in_approval'].includes(b.status) && (user?.is_admin || hasPerm(user, 'bills', 'debit') || b.can_approve))
                   || (b.status === 'approved' && (user?.is_admin || hasPerm(user, 'payments', 'create')));
                 const hasDebitDetails = b.has_debit || Number(b.open_hold_amount) > 0 || Number(b.advance_recovery) > 0;
+                const debitEl = canEditDebit
+                  ? <button className="btn xs icon-action" title={hasDebitDetails ? 'Edit debit details' : 'Add debit details'} aria-label={hasDebitDetails ? 'Edit debit details' : 'Add debit details'} onClick={() => router.push(`/bills/${b.id}?debit=1`)}>{hasDebitDetails ? <IcEdit /> : <IcPlus />}</button>
+                  : hasDebitDetails
+                    ? <button className={`debit-badge ${b.open_hold_amount > 0 && !b.has_debit ? 'hold' : ''}`} title={b.open_hold_amount > 0 && !b.has_debit ? 'View hold details' : 'View debit details'} aria-label={b.open_hold_amount > 0 && !b.has_debit ? 'View hold details' : 'View debit details'} onClick={() => router.push(`/bills/${b.id}`)}>{b.open_hold_amount > 0 && !b.has_debit ? <IcHold /> : <IcEye />}</button>
+                    : <span className="muted">No debit</span>;
+                const obsEl = b.can_observe
+                  ? <button className="obs-btn" onClick={() => openChat(b)} title={`Open chat; ${obs} observations, ${unreadMessages} unread messages`} aria-label="Open observations and chat">
+                      <IcChat size={17} />
+                      <span>Observation</span>
+                      <span className={`obs-badge ${unreadMessages === 0 ? 'zero' : ''}`}>{unreadMessages}</span>
+                    </button>
+                  : <span className="muted">—</span>;
+                const actionsEl = (
+                  <div className="flex" style={{ gap: 5, flexWrap: 'wrap' }}>
+                    <button className="btn xs icon-action" title={isVendor && b.status === 'draft' ? 'Review and submit bill' : 'Open bill details'} aria-label={isVendor && b.status === 'draft' ? 'Review and submit bill' : 'Open bill details'} onClick={() => router.push(`/bills/${b.id}`)}><IcEye /></button>
+                    {!readOnly && canApprove && <button className="btn xs green" aria-label="Approve Abstract" title="Approve abstract" disabled={actingBillId !== null} onClick={() => actOnBill(b, 'approve')}><IcCheckCircle /> Approve Abstract</button>}
+                    {!readOnly && canReject && <button className="btn xs danger-solid" aria-label="Reject Abstract" title="Reject abstract" disabled={actingBillId !== null} onClick={() => { setRejectingBill(b); setRejectReason(''); }}><IcXCircle /> Reject Abstract</button>}
+                    <button className="btn xs icon-action" aria-label="Download top sheet PDF" title="Print / download top sheet PDF" onClick={() => window.open(`/bills/${b.id}?print=1`, '_blank')}><IcDownload /></button>
+                  </div>
+                );
                 return (
-                  <tr key={b.id}>
-                    <td className="muted">{idx + 1}</td>
-                    <td>
-                      <Link className="hl-link mono" href={`/bills/${b.id}`} style={{ fontSize: 12.5 }}>{b.abstract_number}</Link>
-                      <div className="muted" style={{ fontSize: 11 }}>RA-{b.ra_no}</div>
-                    </td>
-                    <td>
-                      {b.work_order?.project_id
-                        ? <EntityDetailsLink entity="project" className="hl-link" href={`/projects/${b.work_order.project_id}`}><span className="strong">{b.work_order?.project}</span></EntityDetailsLink>
-                        : <span className="strong">{b.work_order?.project}</span>}
-                      <div className="muted" style={{ fontSize: 11 }}>
-                        {b.work_order?.subproject_id
-                          ? <EntityDetailsLink entity="subproject" className="hl-link" href={`/subprojects/${b.work_order.subproject_id}`} style={{ fontWeight: 500 }}>{b.work_order?.subproject}</EntityDetailsLink>
-                          : b.work_order?.subproject}
-                      </div>
-                    </td>
-                    {!isVendor && <td>{b.work_order?.vendor}</td>}
-                    <td>{fmtDate(b.bill_date)}</td>
-                    <td className="num">
-                      <div style={{ color: unp > 0 ? 'var(--red)' : 'var(--green)', fontWeight: 700, fontSize: 12.5 }}>Unpaid: {inr(unp)}</div>
-                      <div style={{ color: 'var(--green)', fontWeight: 600, fontSize: 12 }}>Paid: {inr(paid)}</div>
-                    </td>
-                    <td><WorkStatus bill={b} /></td>
-                    <td style={{ textAlign: 'center' }}>
-                      {canEditDebit
-                        ? <button className="btn xs icon-action" title={hasDebitDetails ? 'Edit debit details' : 'Add debit details'} aria-label={hasDebitDetails ? 'Edit debit details' : 'Add debit details'} onClick={() => router.push(`/bills/${b.id}?debit=1`)}>{hasDebitDetails ? <IcEdit /> : <IcPlus />}</button>
-                        : hasDebitDetails
-                          ? <button className={`debit-badge ${b.open_hold_amount > 0 && !b.has_debit ? 'hold' : ''}`} title={b.open_hold_amount > 0 && !b.has_debit ? 'View hold details' : 'View debit details'} aria-label={b.open_hold_amount > 0 && !b.has_debit ? 'View hold details' : 'View debit details'} onClick={() => router.push(`/bills/${b.id}`)}>{b.open_hold_amount > 0 && !b.has_debit ? <IcHold /> : <IcEye />}</button>
-                          : <span className="muted">No debit</span>}
-                    </td>
-                    <td style={{ textAlign: 'center' }}>
-                      {b.can_observe
-                        ? <button className="obs-btn" onClick={() => openChat(b)} title={`Open chat; ${obs} observations, ${unreadMessages} unread messages`} aria-label="Open observations and chat">
-                            <IcChat size={17} />
-                            <span>Observation</span>
-                            <span className={`obs-badge ${unreadMessages === 0 ? 'zero' : ''}`}>{unreadMessages}</span>
-                          </button>
-                        : <span className="muted">—</span>}
-                    </td>
-                    <td>
-                      <div className="flex" style={{ gap: 5, flexWrap: 'wrap' }}>
-                        <button className="btn xs icon-action" title={isVendor && b.status === 'draft' ? 'Review and submit bill' : 'Open bill details'} aria-label={isVendor && b.status === 'draft' ? 'Review and submit bill' : 'Open bill details'} onClick={() => router.push(`/bills/${b.id}`)}><IcEye /></button>
-                        {!readOnly && canApprove && <button className="btn xs green" aria-label="Approve Abstract" title="Approve abstract" disabled={actingBillId !== null} onClick={() => actOnBill(b, 'approve')}><IcCheckCircle /> Approve Abstract</button>}
-                        {!readOnly && canReject && <button className="btn xs danger-solid" aria-label="Reject Abstract" title="Reject abstract" disabled={actingBillId !== null} onClick={() => { setRejectingBill(b); setRejectReason(''); }}><IcXCircle /> Reject Abstract</button>}
-                        <button className="btn xs icon-action" aria-label="Download top sheet PDF" title="Print / download top sheet PDF" onClick={() => window.open(`/bills/${b.id}?print=1`, '_blank')}><IcDownload /></button>
-                      </div>
-                    </td>
-                  </tr>
+                  <Fragment key={b.id}>
+                    <tr className={open ? 'row-expanded' : undefined}>
+                      <td className="muted col-extra">{idx + 1}</td>
+                      <td>
+                        <div className="row-primary-cell">
+                          <RowToggle open={open} onClick={() => rowExp.toggle(b.id)} label={b.abstract_number} />
+                          <div className="row-primary-link">
+                            <Link className="hl-link mono" href={`/bills/${b.id}`} style={{ fontSize: 12.5 }}>{b.abstract_number}</Link>
+                            <div className="flex" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 3 }}>
+                              <span className="muted" style={{ fontSize: 11 }}>RA-{b.ra_no}</span>
+                              {(() => {
+                                const s = b.status || '';
+                                const isAbsApproved = s === 'approved' || s === 'abstract_approved' || s === 'bill_in_approval';
+                                const pill = isAbsApproved ? 'green' : s === 'in_approval' ? 'amber' : s === 'rejected' ? 'red' : 'gray';
+                                const label = isAbsApproved ? 'Approved' : s === 'in_approval' ? 'In Approval' : s.replace(/_/g, ' ');
+                                return <span className={`pill ${pill}`} style={{ fontSize: 10, padding: '1px 7px', textTransform: 'capitalize' }}>{label}</span>;
+                              })()}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="col-extra">
+                        {b.work_order?.project_id
+                          ? <EntityDetailsLink entity="project" className="hl-link" href={`/projects/${b.work_order.project_id}`}><span className="strong">{b.work_order?.project}</span></EntityDetailsLink>
+                          : <span className="strong">{b.work_order?.project}</span>}
+                        <div className="muted" style={{ fontSize: 11 }}>
+                          {b.work_order?.subproject_id
+                            ? <EntityDetailsLink entity="subproject" className="hl-link" href={`/subprojects/${b.work_order.subproject_id}`} style={{ fontWeight: 500 }}>{b.work_order?.subproject}</EntityDetailsLink>
+                            : b.work_order?.subproject}
+                        </div>
+                      </td>
+                      {!isVendor && <td className="col-extra">{b.work_order?.vendor}</td>}
+                      <td className="col-extra">{fmtDate(b.bill_date)}</td>
+                      <td className="num">
+                        <div style={{ color: unp > 0 ? 'var(--red)' : 'var(--green)', fontWeight: 700, fontSize: 12.5 }}>Unpaid: {inr(unp)}</div>
+                        <div style={{ color: 'var(--green)', fontWeight: 600, fontSize: 12 }}>Paid: {inr(paid)}</div>
+                      </td>
+                      <td className="col-extra"><WorkStatus bill={b} /></td>
+                      <td className="col-extra" style={{ textAlign: 'center' }}>{debitEl}</td>
+                      <td className="col-extra" style={{ textAlign: 'center' }}>{obsEl}</td>
+                      <td className="col-extra">{actionsEl}</td>
+                    </tr>
+                    {open && (
+                      <tr className="row-detail">
+                        <td colSpan={isVendor ? 9 : 10}>
+                          <div className="row-detail-grid">
+                            <div className="row-detail-item"><span>Project</span><b>{b.work_order?.project || '—'}{b.work_order?.subproject ? ` / ${b.work_order.subproject}` : ''}</b></div>
+                            {!isVendor && <div className="row-detail-item"><span>Vendor</span><b>{b.work_order?.vendor || '—'}</b></div>}
+                            <div className="row-detail-item"><span>Bill Date</span><b>{fmtDate(b.bill_date)}</b></div>
+                            <div className="row-detail-item span-2"><span>Work Status</span><WorkStatus bill={b} /></div>
+                            <div className="row-detail-item"><span>Debit Details</span><span>{debitEl}</span></div>
+                            <div className="row-detail-item"><span>Observation</span><span>{obsEl}</span></div>
+                            <div className="row-detail-item span-2"><span>Actions</span>{actionsEl}</div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 );
               })}
               {filtered.length === 0 && <tr><td colSpan={10}><div className="empty"><div className="big">🧾</div>No bills found</div></td></tr>}

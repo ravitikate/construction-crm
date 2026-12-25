@@ -1,16 +1,18 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { Fragment, useEffect, useState, useCallback } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import AppShell from '@/components/AppShell';
 import EntityDetailsLink from '@/components/EntityDetailsLink';
 import Modal from '@/components/Modal';
+import { useExpandableRows, RowToggle } from '@/components/DataTableControls';
 import { apiGet, apiPost } from '@/lib/api';
 import { hasPerm, useAuth } from '@/lib/auth';
 import { useToast, errMsg } from '@/components/Toast';
 import { inr, fmtDate } from '@/lib/format';
 import { IcDownload } from '@/components/Icons';
+import DateExtensionCard from '@/components/DateExtensionCard';
 
 const CAT_TYPES = { material: 'Material', labour: 'Labour', material_labour: 'Material + Labour', service: 'Service' };
 
@@ -20,6 +22,7 @@ export default function PurchaseOrderDetailPage() {
   const search = useSearchParams();
   const { user } = useAuth();
   const toast = useToast();
+  const itemExp = useExpandableRows();
   const [po, setPo] = useState(null);
   const [closeModal, setCloseModal] = useState(false);
   const [closeQuantities, setCloseQuantities] = useState({});
@@ -106,7 +109,7 @@ export default function PurchaseOrderDetailPage() {
       )}
 
       <div className="card card-pad mb14">
-        <div className="form-grid">
+        <div className="detail-kv-grid">
           <div><div className="hint">PO Number</div><b className="mono" style={{ fontSize: 12.5 }}>{po.order_number}</b></div>
           <div><div className="hint">Project</div><b><EntityDetailsLink entity="project" className="hl-link" href={`/projects/${po.project?.id}`}>{po.project?.name}</EntityDetailsLink></b></div>
           <div><div className="hint">Tower / Subproject</div><b><EntityDetailsLink entity="subproject" className="hl-link" href={`/subprojects/${po.subproject?.id}`}>{po.subproject?.name}</EntityDetailsLink></b></div>
@@ -125,35 +128,83 @@ export default function PurchaseOrderDetailPage() {
         </div>
       </div>
 
+      <DateExtensionCard
+        orderType="purchase_order"
+        orderId={po.id}
+        orderNumber={po.order_number}
+        expectedDate={po.expected_date}
+        status={po.status}
+        canReview={user?.user_type !== 'vendor' && (user?.is_admin || hasPerm(user, 'purchase_orders', 'validate') || hasPerm(user, 'purchase_orders', 'edit'))}
+        onExtended={load}
+      />
+
       <div className="card">
         <div className="card-pad" style={{ paddingBottom: 6 }}>
           <h3 className="card-title">Items / BOQ</h3>
         </div>
         <div className="table-wrap">
-          <table className="tbl">
-            <thead><tr><th>#</th><th>WBS</th><th>Description</th><th>Unit</th><th className="num">Qty</th><th className="num">Rate</th><th className="num">GST %</th><th className="num">Ret %</th><th className="num">Amount</th></tr></thead>
+          <table className="tbl responsive-tbl">
+            <thead>
+              <tr>
+                <th className="col-extra">#</th>
+                <th className="col-extra">WBS</th>
+                <th>Description</th>
+                <th className="col-extra">Unit</th>
+                <th className="num col-extra">Qty</th>
+                <th className="num col-extra">Rate</th>
+                <th className="num col-extra">GST %</th>
+                <th className="num col-extra">Ret %</th>
+                <th className="num">Amount</th>
+              </tr>
+            </thead>
             <tbody>
-              {(po.items || []).map((it) => (
-                <tr key={it.id}>
-                  <td className="muted">{it.sr_no}</td>
-                  <td className="mono" style={{ fontSize: 12 }}>{it.wbs_code || '—'}</td>
-                  <td style={{ maxWidth: 360 }}>{it.description}</td>
-                  <td>{it.unit || '—'}</td>
-                  <td className="num">{Number(it.quantity).toLocaleString()}</td>
-                  <td className="num">{inr(it.rate, false)}</td>
-                  <td className="num">{Number(it.gst_percent)}%</td>
-                  <td className="num">{Number(it.retention_percent)}%</td>
-                  <td className="num strong">{inr(it.amount, false)}</td>
-                </tr>
-              ))}
+              {(po.items || []).map((it) => {
+                const open = itemExp.isOpen(it.id);
+                return (
+                  <Fragment key={it.id}>
+                    <tr className={open ? 'row-expanded' : undefined}>
+                      <td className="muted col-extra">{it.sr_no}</td>
+                      <td className="mono col-extra" style={{ fontSize: 12 }}>{it.wbs_code || '—'}</td>
+                      <td>
+                        <div className="row-primary-cell">
+                          <RowToggle open={open} onClick={() => itemExp.toggle(it.id)} label={it.description || 'PO item'} />
+                          <span className="row-primary-link">{it.description}</span>
+                        </div>
+                      </td>
+                      <td className="col-extra">{it.unit || '—'}</td>
+                      <td className="num col-extra">{Number(it.quantity).toLocaleString()}</td>
+                      <td className="num col-extra">{inr(it.rate, false)}</td>
+                      <td className="num col-extra">{Number(it.gst_percent)}%</td>
+                      <td className="num col-extra">{Number(it.retention_percent)}%</td>
+                      <td className="num strong">{inr(it.amount, false)}</td>
+                    </tr>
+                    {open && (
+                      <tr className="row-detail">
+                        <td colSpan={9}>
+                          <div className="row-detail-grid">
+                            <div className="row-detail-item"><span>WBS</span><b className="mono">{it.wbs_code || '—'}</b></div>
+                            <div className="row-detail-item"><span>Unit</span><b>{it.unit || '—'}</b></div>
+                            <div className="row-detail-item"><span>Qty</span><b>{Number(it.quantity).toLocaleString()}</b></div>
+                            <div className="row-detail-item"><span>Rate</span><b>{inr(it.rate, false)}</b></div>
+                            <div className="row-detail-item"><span>GST %</span><b>{Number(it.gst_percent)}%</b></div>
+                            <div className="row-detail-item"><span>Ret %</span><b>{Number(it.retention_percent)}%</b></div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
             </tbody>
             <tfoot>
-              <tr style={{ background: '#fbfcfe' }}>
-                <td colSpan={8} className="num strong">Basic / GST / Retention</td>
+              <tr style={{ background: 'var(--surface-subtle)' }}>
+                <td className="col-extra" colSpan={7} />
+                <td className="strong">Basic / GST / Retention</td>
                 <td className="num strong">{inr(basic, false)} / {inr(gst, false)} / −{inr(retention, false)}</td>
               </tr>
-              <tr style={{ background: '#f4f7fb' }}>
-                <td colSpan={8} className="num strong">PO Total (incl. GST)</td>
+              <tr style={{ background: 'var(--surface-muted)' }}>
+                <td className="col-extra" colSpan={7} />
+                <td className="strong">PO Total (incl. GST)</td>
                 <td className="num strong" style={{ fontSize: 15 }}>{inr(basic + gst)}</td>
               </tr>
             </tfoot>

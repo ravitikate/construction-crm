@@ -74,7 +74,11 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/departments', [EmployeeDirectoryController::class, 'departments'])->middleware('permission:members.view|members.create|members.edit');
     Route::get('/designations', [EmployeeDirectoryController::class, 'designations'])->middleware('permission:members.view|members.create|members.edit');
     Route::post('/departments', [EmployeeDirectoryController::class, 'addDepartment'])->middleware('permission:members.create|members.edit');
+    Route::put('/departments/{department}', [EmployeeDirectoryController::class, 'updateDepartment'])->middleware('permission:members.edit');
+    Route::delete('/departments/{department}', [EmployeeDirectoryController::class, 'deleteDepartment'])->middleware('permission:members.edit|members.delete');
     Route::post('/designations', [EmployeeDirectoryController::class, 'addDesignation'])->middleware('permission:members.create|members.edit');
+    Route::put('/designations/{designation}', [EmployeeDirectoryController::class, 'updateDesignation'])->middleware('permission:members.edit');
+    Route::delete('/designations/{designation}', [EmployeeDirectoryController::class, 'deleteDesignation'])->middleware('permission:members.edit|members.delete');
     Route::get('/users', [UserController::class, 'index'])->middleware('permission:members.view|members.create|subprojects.edit|subprojects.create|projects.edit|projects.create');
     Route::post('/users', [UserController::class, 'store'])->middleware('permission:members.create');
     Route::put('/users/{user}', [UserController::class, 'update'])->middleware('permission:members.edit');
