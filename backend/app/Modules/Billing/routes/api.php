@@ -47,8 +47,8 @@ Route::middleware(['api', 'auth:sanctum', 'module:billing'])->prefix('api')->gro
 
     // Work Order / Purchase Order expected date extension requests
     Route::get('/date-extensions', [OrderDateExtensionController::class, 'index']);
-    Route::post('/date-extensions', [OrderDateExtensionController::class, 'store']);
-    Route::post('/date-extensions/{extension}/act', [OrderDateExtensionController::class, 'act']);
+    Route::post('/date-extensions', [OrderDateExtensionController::class, 'store'])->middleware('permission:date_extensions.create|work_orders.create|work_orders.edit|purchase_orders.create|purchase_orders.edit');
+    Route::post('/date-extensions/{extension}/act', [OrderDateExtensionController::class, 'act'])->middleware('permission:date_extensions.approve|work_orders.validate|purchase_orders.validate');
 
     // Tax Bills are distinct records from Abstracts.
     Route::get('/tax-bills', [TaxBillController::class, 'index']);
@@ -60,8 +60,8 @@ Route::middleware(['api', 'auth:sanctum', 'module:billing'])->prefix('api')->gro
     Route::get('/bills/pending', [AbstractBillController::class, 'pending']);
     Route::get('/bills/accounts-queue', [AbstractBillController::class, 'accountsQueue'])->middleware('permission:payments.view');
     Route::get('/bills/delay-report', [AbstractBillController::class, 'delayReport'])->middleware('permission:bills.view');
-    Route::get('/instance-debits', [AbstractBillController::class, 'instanceDebits']);
-    Route::post('/instance-debits', [AbstractBillController::class, 'createInstanceDebit']);
+    Route::get('/instance-debits', [AbstractBillController::class, 'instanceDebits'])->middleware('permission:instance_debits.view|payments.create');
+    Route::post('/instance-debits', [AbstractBillController::class, 'createInstanceDebit'])->middleware('permission:instance_debits.create|payments.create');
     Route::post('/bills', [AbstractBillController::class, 'store']);
     Route::get('/bills/{abstractBill}/documents/{billDocument}', [AbstractBillController::class, 'downloadDocument'])
         ->whereNumber('abstractBill')->whereNumber('billDocument');

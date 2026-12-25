@@ -4,6 +4,8 @@ use App\Http\Controllers\ActivityLogController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BillingCompanyController;
 use App\Http\Controllers\ClientController;
+use App\Http\Controllers\CustomDashboardController;
+use App\Http\Controllers\CustomNotificationController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\ModuleController;
 use App\Http\Controllers\ProductController;
@@ -32,6 +34,20 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
 
     Route::get('/dashboard', [DashboardController::class, 'index']);
+
+    // Custom Dashboard & Financial Year (FY) settings
+    Route::get('/custom-dashboards/metrics', [CustomDashboardController::class, 'metrics'])->middleware('permission:custom_dashboard.view|dashboard.view');
+    Route::put('/custom-dashboards/fy', [CustomDashboardController::class, 'updateFy'])->middleware('permission:custom_dashboard.fy_manage|custom_dashboard.manage');
+    Route::get('/custom-dashboards', [CustomDashboardController::class, 'index'])->middleware('permission:custom_dashboard.view|custom_dashboard.manage');
+    Route::post('/custom-dashboards', [CustomDashboardController::class, 'store'])->middleware('permission:custom_dashboard.create|custom_dashboard.manage');
+    Route::put('/custom-dashboards/{customDashboard}', [CustomDashboardController::class, 'update'])->middleware('permission:custom_dashboard.edit|custom_dashboard.manage');
+    Route::delete('/custom-dashboards/{customDashboard}', [CustomDashboardController::class, 'destroy'])->middleware('permission:custom_dashboard.delete|custom_dashboard.manage');
+    Route::post('/custom-dashboards/{customDashboard}/default', [CustomDashboardController::class, 'setDefault'])->middleware('permission:custom_dashboard.edit|custom_dashboard.manage');
+
+    // Custom Notifications (send to Admin / Roles / Departments / Designations)
+    Route::get('/custom-notifications', [CustomNotificationController::class, 'index'])->middleware('permission:custom_notifications.view|custom_notifications.manage');
+    Route::post('/custom-notifications', [CustomNotificationController::class, 'store'])->middleware('permission:custom_notifications.create|custom_notifications.manage');
+    Route::delete('/custom-notifications/{customNotification}', [CustomNotificationController::class, 'destroy'])->middleware('permission:custom_notifications.delete|custom_notifications.manage');
 
     // Master data — core entities
     Route::get('/projects', [ProjectController::class, 'index']);
@@ -65,10 +81,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/vendors/{vendor}', [VendorController::class, 'update'])->middleware('permission:vendors.edit');
     Route::delete('/vendors/{vendor}', [VendorController::class, 'destroy'])->middleware('permission:vendors.delete');
 
-    Route::get('/products', [ProductController::class, 'index']);
-    Route::post('/products', [ProductController::class, 'store']);
-    Route::put('/products/{product}', [ProductController::class, 'update']);
-    Route::delete('/products/{product}', [ProductController::class, 'destroy']);
+    Route::get('/products', [ProductController::class, 'index'])->middleware('permission:products.view|work_orders.create|work_orders.edit|purchase_orders.create|purchase_orders.edit');
+    Route::post('/products', [ProductController::class, 'store'])->middleware('permission:products.create');
+    Route::put('/products/{product}', [ProductController::class, 'update'])->middleware('permission:products.edit');
+    Route::delete('/products/{product}', [ProductController::class, 'destroy'])->middleware('permission:products.delete');
 
     // Members / users
     Route::get('/departments', [EmployeeDirectoryController::class, 'departments'])->middleware('permission:members.view|members.create|members.edit');

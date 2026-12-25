@@ -134,7 +134,7 @@ export default function MembersPage() {
             <option value="billing_company">Billing Co.</option>
             <option value="all">All accounts</option>
           </SearchableSelect>
-          {can('edit') && <button className="btn" onClick={()=>setOrgModal(true)}>Departments &amp; Designations</button>}
+          {(user?.is_admin || can('departments')) && <button className="btn" onClick={()=>setOrgModal(true)}>Departments &amp; Designations</button>}
           {can('create') && <button className="btn primary" onClick={() => setModal({ name: '', role_id: '', department_id:'', designation_id:'', email: '', phone: '', username: '', password: '', user_type: 'employee', can_instance_debit: false })}>+ Add Employee</button>}
         </div>
       </div>

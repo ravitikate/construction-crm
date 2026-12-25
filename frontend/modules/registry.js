@@ -18,6 +18,9 @@ export const MODULE_LIST = [core, billing, purchase, settings, bidding, planning
  */
 export function moduleEnabled(key, user) {
   if (key === 'core') return true;
+  if (key === 'purchase' && user?.modules && 'order' in user.modules) {
+    return !!user.modules.order;
+  }
   if (user?.modules && key in user.modules) return !!user.modules[key];
   return false;
 }

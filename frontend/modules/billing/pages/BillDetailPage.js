@@ -9,7 +9,7 @@ import Topsheet from '@/components/Topsheet';
 import EmbeddedTaxBillPanel from '@/components/EmbeddedTaxBillPanel';
 import { useExpandableRows, RowToggle } from '@/components/DataTableControls';
 import { apiDelete, apiDownload, apiGet, apiPost, apiPostForm } from '@/lib/api';
-import { useAuth } from '@/lib/auth';
+import { useAuth, hasPerm } from '@/lib/auth';
 import { useToast, errMsg } from '@/components/Toast';
 import { inr, fmtDate, fmtDateTime, statusLabel } from '@/lib/format';
 import { useOptions } from '@/lib/options';
@@ -450,6 +450,8 @@ export default function BillDetailPage() {
   const canApprove = bill.status === 'in_approval' && can.approve;
   const canReject = bill.status === 'in_approval' && can.reject;
   const canObserve = can.observe;
+  const canTopsheet = !!(user?.is_admin || hasPerm(user, 'bills', 'topsheet'));
+  const canReleaseHold = !!(user?.is_admin || hasPerm(user, 'bills', 'hold_release'));
   const abstractApproved = ['abstract_approved', 'bill_in_approval', 'approved'].includes(bill.status);
   const totalPaid = Math.max(
     num(bill.paid_amount),
@@ -552,9 +554,11 @@ export default function BillDetailPage() {
                 ₹ <span className="tab-label-full">Record Payment</span><span className="tab-label-short">Pay</span>
               </button>
             )}
-            <button type="button" className="btn sm" onClick={() => { window.open(`/bills/${id}?print=1`, '_blank'); }}>
-              <IcDownload /> <span className="tab-label-full">Top Sheet PDF</span><span className="tab-label-short">PDF</span>
-            </button>
+            {canTopsheet && (
+              <button type="button" className="btn sm" onClick={() => { window.open(`/bills/${id}?print=1`, '_blank'); }}>
+                <IcDownload /> <span className="tab-label-full">Top Sheet PDF</span><span className="tab-label-short">PDF</span>
+              </button>
+            )}
             {can.edit && <button type="button" className="btn sm" onClick={() => window.location.assign(`/work-orders/${bill.work_order?.id || bill.work_order_id}`)}>Edit</button>}
             {can.submit && <button type="button" className="btn sm primary" disabled={busy} onClick={submit}>{busy ? <span className="spinner" /> : 'Submit'}</button>}
           </div>
@@ -646,7 +650,7 @@ export default function BillDetailPage() {
             <span className="tab-label-short">Bills</span>
           </button>
         )}
-        <button className={tab === 'topsheet' ? 'on' : ''} onClick={() => setTab('topsheet')}>Top Sheet</button>
+        {canTopsheet && <button className={tab === 'topsheet' ? 'on' : ''} onClick={() => setTab('topsheet')}>Top Sheet</button>}
         {canObserve && !abstractApproved && (
           <button className={tab === 'thread' ? 'on' : ''} onClick={() => setTab('thread')}>
             <span className="tab-label-full">Abstract Chat</span>
@@ -1120,7 +1124,7 @@ export default function BillDetailPage() {
                       {openHolds.map((h) => (
                         <div key={h.id} className="flex-between" style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '6px 10px', background: 'var(--card)' }}>
                           <span><b>{inr(h.amount)}</b> <span className="muted" style={{ fontSize: 12 }}>{h.reason || 'Hold'}</span></span>
-                          {!locked && (
+                          {!locked && canReleaseHold && (
                             <button type="button" className="btn xs green icon-action" disabled={busy} aria-label="Release hold" title="Release hold" onClick={() => releaseHold(h)}><IcCheckCircle /></button>
                           )}
                         </div>

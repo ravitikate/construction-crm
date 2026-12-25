@@ -4,12 +4,15 @@ import { useCallback, useEffect, useState } from 'react';
 import AppShell from '@/components/AppShell';
 import PaginationControls from '@/components/PaginationControls';
 import { apiGet, apiPost } from '@/lib/api';
+import { useAuth, hasPerm } from '@/lib/auth';
 import { useToast, errMsg } from '@/components/Toast';
 
 const emptyForm = { assigned_user_id: '', vendor_id: '', work_order_id: '', head: '', amount: '', reason: '' };
 
 export default function InstanceDebitsPage() {
+  const { user } = useAuth();
   const toast = useToast();
+  const canCreate = !!(user?.is_admin || hasPerm(user, 'instance_debits', 'create'));
   const [rows, setRows] = useState([]);
   const [meta, setMeta] = useState(null);
   const [page, setPage] = useState(1);
@@ -57,6 +60,7 @@ export default function InstanceDebitsPage() {
         <div><h1>Instance Debits</h1><span className="sub">Assign a one-time debit to a specific employee; it applies to that employee’s next matching bill action.</span></div>
         <button className="btn" onClick={load}>Refresh</button>
       </div>
+      {canCreate && (
       <form className="card card-pad mb14" onSubmit={submit}>
         <h3 className="card-title">Assign one-time debit</h3>
         <div className="form-grid">
@@ -69,6 +73,7 @@ export default function InstanceDebitsPage() {
         </div>
         <div className="actions mt8"><button className="btn primary" disabled={busy}>{busy ? 'Saving…' : 'Assign debit'}</button></div>
       </form>
+      )}
       <div className="card table-wrap">
         <table className="tbl">
           <thead><tr><th>Employee</th><th>Vendor / Work order</th><th>Debit head</th><th>Amount</th><th>Status</th><th>Bill applied</th></tr></thead>

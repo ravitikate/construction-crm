@@ -16,14 +16,16 @@ class ModuleController extends Controller
     public function index()
     {
         return response()->json([
-            'modules' => collect(ModuleRegistry::all())->map(fn ($m, $key) => [
-                'key' => $key,
-                'label' => $m['label'],
-                'description' => $m['description'],
-                'enabled' => (bool) $m['enabled'],
-                'locked' => $key === 'core',
-                'sort_order' => $m['sort_order'],
-            ])->values(),
+            'modules' => collect(ModuleRegistry::all())
+                ->reject(fn ($m, $key) => $key === 'purchase') // merged into Order
+                ->map(fn ($m, $key) => [
+                    'key' => $key,
+                    'label' => $m['label'],
+                    'description' => $m['description'],
+                    'enabled' => (bool) $m['enabled'],
+                    'locked' => $key === 'core',
+                    'sort_order' => $m['sort_order'],
+                ])->values(),
         ]);
     }
 
@@ -34,6 +36,14 @@ class ModuleController extends Controller
 
         try {
             $module = ModuleRegistry::setEnabled($key, (bool) $data['enabled']);
+            if ($key === 'order') {
+                // Keep purchase API/routes synced with the merged Order module
+                try {
+                    ModuleRegistry::setEnabled('purchase', (bool) $data['enabled']);
+                } catch (\Throwable) {
+                    // ignore if not registered in config
+                }
+            }
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 404);
         } catch (\RuntimeException $e) {

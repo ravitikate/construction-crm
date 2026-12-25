@@ -55,10 +55,10 @@ export default function ProjectDetailsPage() {
   const canBudgets = billingOn && hasPerm(user, 'budgets', 'view');
   const canWorkOrders = billingOn && hasPerm(user, 'work_orders', 'view');
   const canPurchaseOrders = purchaseOn && hasPerm(user, 'purchase_orders', 'view');
-  const canBills = billingOn && hasPerm(user, 'bills', 'view');
-  const canPayments = billingOn && hasPerm(user, 'payments', 'view');
+  const canBills = billingOn && (hasPerm(user, 'bills', 'view') || hasPerm(user, 'tax_bills', 'view'));
+  const canPayments = billingOn && (hasPerm(user, 'payments', 'view') || hasPerm(user, 'payments', 'accounts_queue'));
   const canApprovers = billingOn && hasPerm(user, 'approval_flows', 'view');
-  const canWbs = settingsOn && hasPerm(user, 'masters', 'manage');
+  const canWbs = settingsOn && (hasPerm(user, 'wbs', 'view') || hasPerm(user, 'masters', 'manage'));
 
   const load = useCallback(async () => {
     setError('');

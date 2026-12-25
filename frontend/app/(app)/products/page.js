@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import AppShell from '@/components/AppShell';
 import Modal from '@/components/Modal';
 import { apiDelete, apiGet, apiPost, apiPut } from '@/lib/api';
+import { useAuth, hasPerm } from '@/lib/auth';
 import { useToast, errMsg } from '@/components/Toast';
 import { useOptions } from '@/lib/options';
 import { confirmAction } from '@/lib/sweet-alert';
@@ -12,8 +13,12 @@ import { IcEdit, IcTrash } from '@/components/Icons';
 const EMPTY = { name: '', code: '', category: '', unit: '', default_rate: 0, hsn_code: '', is_active: true };
 
 export default function ProductsPage() {
+  const { user } = useAuth();
   const toast = useToast();
   const options = useOptions();
+  const canCreate = !!(user?.is_admin || hasPerm(user, 'products', 'create'));
+  const canEdit = !!(user?.is_admin || hasPerm(user, 'products', 'edit'));
+  const canDelete = !!(user?.is_admin || hasPerm(user, 'products', 'delete'));
   const [items, setItems] = useState([]);
   const [search, setSearch] = useState('');
   const [modal, setModal] = useState(null);
@@ -64,7 +69,7 @@ export default function ProductsPage() {
         </div>
         <div className="actions">
           <input className="input" style={{ width: 220 }} placeholder="Search products…" value={search} onChange={(e) => setSearch(e.target.value)} />
-          <button className="btn primary" onClick={() => setModal({ ...EMPTY })}>+ New Product</button>
+          {canCreate && <button className="btn primary" onClick={() => setModal({ ...EMPTY })}>+ New Product</button>}
         </div>
       </div>
 
@@ -86,8 +91,8 @@ export default function ProductsPage() {
                   <td><span className={`pill ${it.is_active ? 'green' : 'gray'}`}>{it.is_active ? 'Active' : 'Inactive'}</span></td>
                   <td>
                     <div className="flex" style={{ gap: 5, justifyContent: 'flex-end' }}>
-                      <button type="button" className="btn xs icon-action" title="Edit" onClick={() => setModal({ ...it })}><IcEdit /></button>
-                      <button type="button" className="btn xs danger icon-action" title="Delete" onClick={() => del(it)}><IcTrash /></button>
+                      {canEdit && <button type="button" className="btn xs icon-action" title="Edit" onClick={() => setModal({ ...it })}><IcEdit /></button>}
+                      {canDelete && <button type="button" className="btn xs danger icon-action" title="Delete" onClick={() => del(it)}><IcTrash /></button>}
                     </div>
                   </td>
                 </tr>

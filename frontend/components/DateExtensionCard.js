@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import Modal from '@/components/Modal';
 import { apiGet, apiPost } from '@/lib/api';
+import { useAuth, hasPerm } from '@/lib/auth';
 import { useToast, errMsg } from '@/components/Toast';
 import { fmtDate } from '@/lib/format';
 import { useExpandableRows, RowToggle } from '@/components/DataTableControls';
@@ -42,7 +43,10 @@ export default function DateExtensionCard({
   canReview = false,
   onExtended,
 }) {
+  const { user } = useAuth();
   const toast = useToast();
+  const canRequest = !!(user?.is_admin || user?.user_type === 'vendor' || hasPerm(user, 'date_extensions', 'create'));
+  const allowReview = !!(canReview || user?.is_admin || hasPerm(user, 'date_extensions', 'approve'));
   const [requests, setRequests] = useState([]);
   const [reqModal, setReqModal] = useState(null);
   const [reviewModal, setReviewModal] = useState(null);
@@ -128,13 +132,15 @@ export default function DateExtensionCard({
               </div>
             </div>
             {!hasPending ? (
-              <button
-                type="button"
-                className="btn sm primary"
-                onClick={() => setReqModal({ requested_expected_date: '', reason: '' })}
-              >
-                Request Date Extension
-              </button>
+              canRequest && (
+                <button
+                  type="button"
+                  className="btn sm primary"
+                  onClick={() => setReqModal({ requested_expected_date: '', reason: '' })}
+                >
+                  Request Date Extension
+                </button>
+              )
             ) : (
               <span className="pill amber">Extension request pending</span>
             )}
@@ -164,7 +170,7 @@ export default function DateExtensionCard({
                 {requests.map((r) => {
                   const open = exp.isOpen(r.id);
                   const statusBadge = <span className={`pill ${PILL[r.status] || 'gray'}`} style={{ textTransform: 'capitalize' }}>{r.status}</span>;
-                  const actionsEl = canReview && r.status === 'pending' ? (
+                  const actionsEl = allowReview && r.status === 'pending' ? (
                     <div className="flex" style={{ gap: 6 }}>
                       <button type="button" className="btn xs green" onClick={() => setReviewModal({ ...r, action: 'approve', review_note: '' })}>Approve</button>
                       <button type="button" className="btn xs danger" onClick={() => setReviewModal({ ...r, action: 'reject', review_note: '' })}>Reject</button>

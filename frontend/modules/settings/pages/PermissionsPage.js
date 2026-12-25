@@ -5,22 +5,51 @@ import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import AppShell from '@/components/AppShell';
 import Modal from '@/components/Modal';
 import { apiGet, apiPost, apiPut, apiDelete } from '@/lib/api';
-import { useAuth } from '@/lib/auth';
+import { useAuth, hasPerm } from '@/lib/auth';
 import { useToast, errMsg } from '@/components/Toast';
 import { confirmAction } from '@/lib/sweet-alert';
 import { IcChevron, IcEye, IcEyeOff, IcPlus, IcTrash } from '@/components/Icons';
 
 const MODULE_LABELS = {
-  dashboard: 'Dashboard', projects: 'Projects', subprojects: 'Subprojects / Towers', members: 'Members',
-  clients: 'Clients', billing_companies: 'Billing Companies', vendors: 'Vendors', approval_flows: 'Approval Sequence',
-  budgets: 'Budgets', work_orders: 'Work Orders', purchase_orders: 'Purchase Orders', bills: 'Abstract Bills', tax_bills: 'Tax Bills',
-  payments: 'Payments', permissions: 'Roles & Permissions', masters: 'Settings Masters', notifications: 'Notifications',
-  activity_logs: 'Activity Log', landing: 'Landing Page',
+  dashboard: 'Dashboard', custom_dashboard: 'Custom Dashboard', projects: 'Projects', subprojects: 'Subprojects / Towers', members: 'Members',
+  clients: 'Clients', billing_companies: 'Billing Companies', vendors: 'Vendors', products: 'Products Catalog',
+  approval_flows: 'Approval Sequence', budgets: 'Budgets', work_orders: 'Work Orders', purchase_orders: 'Purchase Orders',
+  date_extensions: 'Date Extensions', bills: 'Abstract Bills', tax_bills: 'Tax Bills',
+  instance_debits: 'Instance Debits', payments: 'Payments', wbs: 'Heads & WBS',
+  permissions: 'Roles & Permissions', modules: 'Modules Manager', masters: 'Settings Masters',
+  branding: 'Branding Settings', display_settings: 'Display Settings',
+  notification_settings: 'Notification Settings', custom_notifications: 'Notifications', email_templates: 'Email Templates',
+  notifications: 'Notifications', activity_logs: 'Activity Log', landing: 'Landing Page',
+};
+
+// Map each permission module to the system module that owns it (disabled modules auto-hide here)
+const PERMISSION_OWNER_MODULE = {
+  budgets: 'estimate',
+  work_orders: 'order',
+  purchase_orders: 'order',
+  date_extensions: 'order',
+  bills: 'billing',
+  tax_bills: 'billing',
+  approval_flows: 'billing',
+  instance_debits: 'billing',
+  payments: 'account',
+  masters: 'settings',
+  wbs: 'settings',
+  branding: 'settings',
+  display_settings: 'settings',
+  notification_settings: 'settings',
+  email_templates: 'settings',
+  activity_logs: 'settings',
+  landing: 'settings',
+  bids: 'bidding',
+  planning: 'planning',
 };
 
 export default function PermissionsPage() {
   const { user } = useAuth();
   const toast = useToast();
+  const canCreateRole = !!(user?.is_admin || hasPerm(user, 'permissions', 'create') || hasPerm(user, 'permissions', 'manage'));
+  const canEditRole = !!(user?.is_admin || hasPerm(user, 'permissions', 'edit') || hasPerm(user, 'permissions', 'manage'));
   const [catalogue, setCatalogue] = useState([]); // [{module, permissions:[{id,action,label,description}]}]
   const [roles, setRoles] = useState([]);
   const [roleName, setRoleName] = useState('');
@@ -153,6 +182,10 @@ export default function PermissionsPage() {
   };
 
   const visibleMods = catalogue.filter((m) => {
+    const ownerMod = PERMISSION_OWNER_MODULE[m.module];
+    if (ownerMod && user?.modules && ownerMod in user.modules && !user.modules[ownerMod]) {
+      return false;
+    }
     const s = modStats(m);
     if (filter === 'on') return s.all;
     if (filter === 'off') return !s.all;
@@ -187,7 +220,7 @@ export default function PermissionsPage() {
         </div>
         <div style={{ flex: 1 }} />
         <button type="button" className="btn sm icon-action" aria-label={allOpen ? 'Collapse all modules' : 'Expand all modules'} title={allOpen ? 'Collapse all modules' : 'Expand all modules'} onClick={toggleAll}>{allOpen ? <IcEyeOff /> : <IcEye />}</button>
-        <button type="button" className="btn sm icon-action" aria-label="Create role" title="Create role" onClick={() => setNewRole({ name: '', description: '' })}><IcPlus /></button>
+        {canCreateRole && <button type="button" className="btn sm icon-action" aria-label="Create role" title="Create role" onClick={() => setNewRole({ name: '', description: '' })}><IcPlus /></button>}
         {role && !role.is_protected && <button type="button" className="btn sm danger icon-action" aria-label="Delete role" title="Delete role" onClick={deleteRole}><IcTrash /></button>}
         <button
           type="button"
@@ -226,7 +259,7 @@ export default function PermissionsPage() {
                 </button>
                 <span className={`pill ${s.all ? 'green' : s.some ? 'amber' : 'gray'}`}>{s.on}/{s.total}</span>
                 <button type="button" role="switch" aria-checked={s.all} aria-label={`Toggle all ${MODULE_LABELS[mod.module] || mod.module} permissions`}
-                  disabled={role?.is_protected}
+                  disabled={role?.is_protected || !canEditRole}
                   className={`switch sm ${s.all ? 'on' : ''}`} onClick={() => toggleModule(mod)}>
                   <span className="knob" />
                 </button>
@@ -235,7 +268,7 @@ export default function PermissionsPage() {
                 <div className="perm-actions">
                   {mod.permissions.map((p) => (
                     <label key={p.id} className="perm-check" title={p.description}>
-                      <input type="checkbox" className="check" checked={checked.has(p.id)} disabled={role?.is_protected} onChange={() => toggle(p.id)} />
+                      <input type="checkbox" className="check" checked={checked.has(p.id)} disabled={role?.is_protected || !canEditRole} onChange={() => toggle(p.id)} />
                       <span style={{ textTransform: 'capitalize' }}>{p.action.replaceAll('_', ' ')}</span>
                     </label>
                   ))}

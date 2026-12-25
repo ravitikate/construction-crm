@@ -10,10 +10,19 @@ import { useEffect, useRef, useState } from 'react';
 import { useAuth, hasPerm } from '@/lib/auth';
 import Modal from '@/components/Modal';
 import { apiGet, apiPost } from '@/lib/api';
-import { IcBell, IcChevron, IcLogout, IcMenu, IcPlus, IcBill, IcCart, IcCalendar, IcGavel, IcSettings, IcX } from '@/components/Icons';
+import { IcBell, IcBudget, IcChevron, IcLogout, IcMenu, IcOrder, IcPlus, IcBill, IcCart, IcCalendar, IcGavel, IcSettings, IcX } from '@/components/Icons';
 import { MODULE_LIST, moduleEnabled, moduleForPath, moduleLabel } from '@/modules/registry';
 
-const MODULE_ICONS = { billing: IcBill, purchase: IcCart, settings: IcSettings, bidding: IcGavel, planning: IcCalendar };
+const MODULE_ICONS = {
+  estimate: IcBudget,
+  order: IcOrder,
+  billing: IcBill,
+  account: IcBill,
+  purchase: IcCart,
+  settings: IcSettings,
+  bidding: IcGavel,
+  planning: IcCalendar,
+};
 const VENDOR_PAGES = ['/dashboard', '/work-orders', '/purchase-orders', '/bills', '/notifications'];
 
 function itemVisible(item, user) {
@@ -112,21 +121,42 @@ export default function AppShell({ children, title, crumbs }) {
 
   const initials = user.name.split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 
-  // Keep core admin settings reachable while grouping them with Settings-module links.
+  // Merge cross-module sidebar groups (Settings, Estimate, Order, Billing, Account) cleanly into top-level sections.
   const enabledModules = MODULE_LIST.filter((m) => moduleEnabled(m.key, user));
-  const settingsItems = enabledModules
-    .flatMap((m) => m.items.filter((item) => item.group && item.groupKey === 'settings-group').flatMap((item) => item.children))
+  const collectGroup = (groupKey) => enabledModules
+    .flatMap((m) => m.items.filter((item) => item.group && item.groupKey === groupKey).flatMap((item) => item.children))
     .filter((item) => itemVisible(item, user));
+
+  const SPECIAL_GROUPS = [
+    { groupKey: 'estimate-group', key: 'estimate', label: 'Estimate' },
+    { groupKey: 'order-group', key: 'order', label: 'Order' },
+    { groupKey: 'billing-group', key: 'billing', label: 'Billing' },
+    { groupKey: 'account-group', key: 'account', label: 'Account' },
+    { groupKey: 'settings-group', key: 'settings', label: 'Settings' },
+  ];
+  const specialKeys = new Set(SPECIAL_GROUPS.map((g) => g.groupKey));
+  const specialSectionKeys = new Set(SPECIAL_GROUPS.map((g) => g.key));
+
   const sections = enabledModules.map((m) => ({
     ...m,
     items: m.items
-      .filter((item) => !(item.group && item.groupKey === 'settings-group'))
+      .filter((item) => !(item.group && specialKeys.has(item.groupKey)))
       .flatMap((item) => item.group ? item.children : [item])
       .filter((item) => itemVisible(item, user)),
-  })).filter((m) => m.items.length);
+  })).filter((m) => m.items.length && !specialSectionKeys.has(m.key));
+
   const coreSectionIndex = sections.findIndex((section) => section.key === 'core');
-  if (settingsItems.length && coreSectionIndex !== -1) {
-    sections.splice(coreSectionIndex + 1, 0, { key: 'settings', label: 'Settings', items: settingsItems });
+  let insertAt = coreSectionIndex !== -1 ? coreSectionIndex + 1 : 0;
+  for (const g of SPECIAL_GROUPS) {
+    // Automatically hide the sidebar group when its module is toggled OFF in Settings → Modules
+    if (user?.modules && g.key in user.modules && !user.modules[g.key]) {
+      continue;
+    }
+    const items = collectGroup(g.groupKey);
+    if (items.length) {
+      sections.splice(insertAt, 0, { key: g.key, label: g.label, items });
+      insertAt += 1;
+    }
   }
 
   const compactDesktop = collapsed && desktopViewport;

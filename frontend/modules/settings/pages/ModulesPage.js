@@ -5,13 +5,15 @@ import AppShell from '@/components/AppShell';
 import { apiGet, apiPut } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useToast, errMsg } from '@/components/Toast';
-import { IcGrid, IcShield, IcChart, IcFolder, IcCart, IcSettings } from '@/components/Icons';
+import { IcGrid, IcShield, IcChart, IcFolder, IcCart, IcSettings, IcBudget, IcOrder, IcBill } from '@/components/Icons';
 
 const META = {
-  core: { icon: IcFolder, tag: 'Foundation', owners: ['Projects', 'Towers', 'Members', 'Clients', 'Vendors', 'Billing companies', 'Roles & permissions', 'Dashboard'] },
-  billing: { icon: IcChart, tag: 'Operations', owners: ['Budgets', 'Work orders (BOQ)', 'Abstract / RA bills', 'Approvals', 'Debit notes', 'Invoices', 'Payments', 'Top sheets', 'Notifications'] },
-  purchase: { icon: IcCart, tag: 'Operations', owners: ['Purchase orders (PO)', 'PO Excel import', 'PO WBS validation', 'PO → budget commitment'] },
-  settings: { icon: IcSettings, tag: 'Administration', owners: ['Dropdown masters', 'Budget heads & WBS', 'Notification channels (email / SMS / WhatsApp / push)', 'Activity log'] },
+  core: { icon: IcFolder, tag: 'Foundation', owners: ['Projects', 'Towers', 'Members', 'Clients', 'Vendors', 'Products', 'Notifications', 'Dashboard'] },
+  estimate: { icon: IcBudget, tag: 'Operations', owners: ['Budgets', 'Budget Excel import', 'Budget validation'] },
+  order: { icon: IcOrder, tag: 'Operations', owners: ['Work orders (BOQ)', 'Purchase orders (PO)', 'PO Excel import', 'PO WBS validation', 'PO → budget commitment', 'Date extensions'] },
+  billing: { icon: IcChart, tag: 'Operations', owners: ['Abstract / RA bills', 'Tax bills', 'Approvals', 'Debit notes', 'Instance debits', 'Delay report', 'Top sheets'] },
+  account: { icon: IcBill, tag: 'Finance', owners: ['Accounts queue', 'Full & partly payments', 'Payment status'] },
+  settings: { icon: IcSettings, tag: 'Administration', owners: ['Masters', 'Heads & WBS', 'Branding', 'Display', 'Custom dashboard', 'Email templates', 'Activity log'] },
   bidding: { icon: IcShield, tag: 'Add-on · scaffold', owners: ['Bids & tenders'] },
   planning: { icon: IcGrid, tag: 'Add-on · scaffold', owners: ['Project planning tasks'] },
 };

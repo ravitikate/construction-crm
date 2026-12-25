@@ -1,4 +1,4 @@
-import { IcHome, IcFolder, IcUsers, IcBuilding, IcTruck, IcSettings, IcShield, IcGrid } from '@/components/Icons';
+import { IcHome, IcFolder, IcUsers, IcBuilding, IcTruck, IcSettings, IcShield, IcGrid, IcBellRing } from '@/components/Icons';
 
 /**
  * Core module — projects, towers, members, clients & vendors (the "employee/project" core).
@@ -15,12 +15,13 @@ export default {
     { href: '/members', label: 'Members', icon: IcUsers, perm: ['members', 'view'] },
     { href: '/clients', label: 'Clients', icon: IcBuilding, perm: ['clients', 'view'] },
     { href: '/vendors', label: 'Vendors', icon: IcTruck, perm: ['vendors', 'view'] },
-        { href: '/products', label: 'Products', icon: IcGrid, perm: ['vendors', 'view'] },
+    { href: '/products', label: 'Products', icon: IcGrid, perm: ['products', 'view'] },
+    { href: '/settings/custom-notifications', label: 'Notifications', icon: IcBellRing, perm: ['custom_notifications', 'view'] },
     {
       group: true, groupKey: 'settings-group', label: 'Settings', icon: IcSettings, adminOnly: true,
       children: [
         { href: '/permissions', label: 'Roles & Permissions', icon: IcShield, perm: ['permissions', 'manage'], adminOnly: true },
-        { href: '/settings/modules', label: 'Modules', icon: IcGrid, perm: ['permissions', 'manage'], adminOnly: true },
+        { href: '/settings/modules', label: 'Modules', icon: IcGrid, perm: ['modules', 'manage'] },
       ],
     },
   ],
