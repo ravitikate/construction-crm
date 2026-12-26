@@ -108,7 +108,7 @@ class NotificationService
             '{{balance}}' => number_format(max(0, (float) $bill->net_payable - $paid), 2), '{{approver}}' => $approver?->name ?? 'Approver',
             '{{next_approver}}' => $extra['next_approver'] ?? $approver?->name ?? 'Accounts Team', '{{actor}}' => $extra['actor'] ?? ($extra['user'] ?? null)?->name ?? 'BuildBill',
             '{{remarks}}' => $extra['remarks'] ?? $extra['comment'] ?? '', '{{days_pending}}' => $extra['days_pending'] ?? '2',
-            '{{bill_url}}' => rtrim(config('app.url'), '/').'/bills/'.$bill->id, '{{company}}' => config('app.name', 'BuildBill'),
+            '{{bill_url}}' => $this->frontendUrl().'/bills/'.$bill->id, '{{company}}' => config('app.name', 'BuildBill'),
         ];
         $subject = $template?->subject ?? "RA Bill #{$bill->ra_no} ({$bill->abstract_number}) — ".ucfirst(str_replace('_', ' ', $event));
         $body = $template?->body ?? $this->composeBody($bill, $event, $extra);
@@ -137,8 +137,13 @@ class NotificationService
         if (! empty($extra['comment'])) {
             $lines[] = 'Message: '.$extra['comment'];
         }
-        $lines[] = 'Track live: '.rtrim(config('app.url'), '/').'/bills/'.$bill->id;
+        $lines[] = 'Track live: '.$this->frontendUrl().'/bills/'.$bill->id;
         return implode(PHP_EOL, $lines);
+    }
+
+    private function frontendUrl(): string
+    {
+        return rtrim((string) (config('app.frontend_url') ?: config('app.url') ?: 'http://localhost:3002'), '/');
     }
 
     /** Who should receive this event. */
@@ -196,11 +201,36 @@ class NotificationService
         try {
             if ($channel === 'email') {
                 $smtp = \App\Support\ModuleHooks::run('settings.mail', null, []);
-                if (is_array($smtp) && ($smtp['driver'] ?? '') === 'smtp') {
-                    config(['mail.default' => 'smtp', 'mail.mailers.smtp.host' => $smtp['host'] ?? '', 'mail.mailers.smtp.port' => (int) ($smtp['port'] ?? 587), 'mail.mailers.smtp.username' => $smtp['username'] ?? null, 'mail.mailers.smtp.password' => $smtp['password'] ?? null, 'mail.mailers.smtp.encryption' => ($smtp['encryption'] ?? 'tls') === 'none' ? null : ($smtp['encryption'] ?? 'tls'), 'mail.from.address' => $smtp['from_address'] ?? config('mail.from.address'), 'mail.from.name' => $smtp['from_name'] ?? config('mail.from.name')]);
+                $smtp = is_array($smtp) ? $smtp : [];
+                $fromAddress = trim((string) ($smtp['from_address'] ?? ''));
+                if ($fromAddress === '') {
+                    $fromAddress = trim((string) config('mail.from.address', ''));
                 }
-                Mail::raw($body, function ($m) use ($to, $subject) {
-                    $m->to($to)->subject($subject);
+                if ($fromAddress === '') {
+                    $fromAddress = 'no-reply@visionerone.local';
+                }
+                $fromName = trim((string) ($smtp['from_name'] ?? ''));
+                if ($fromName === '') {
+                    $fromName = trim((string) config('mail.from.name', ''));
+                }
+                if ($fromName === '') {
+                    $fromName = (string) config('app.name', 'Visioner One');
+                }
+                if (($smtp['driver'] ?? '') === 'smtp') {
+                    config([
+                        'mail.default' => 'smtp',
+                        'mail.mailers.smtp.host' => $smtp['host'] ?? '',
+                        'mail.mailers.smtp.port' => (int) ($smtp['port'] ?? 587),
+                        'mail.mailers.smtp.username' => $smtp['username'] ?? null,
+                        'mail.mailers.smtp.password' => $smtp['password'] ?? null,
+                        'mail.mailers.smtp.encryption' => ($smtp['encryption'] ?? 'tls') === 'none' ? null : ($smtp['encryption'] ?? 'tls'),
+                        'mail.from.address' => $fromAddress,
+                        'mail.from.name' => $fromName,
+                    ]);
+                    Mail::purge('smtp');
+                }
+                Mail::raw($body, function ($m) use ($to, $subject, $fromAddress, $fromName) {
+                    $m->from($fromAddress, $fromName)->to($to)->subject($subject);
                 });
             }
             // sms / whatsapp: log only unless a provider is configured

@@ -269,27 +269,43 @@ class CustomDashboardController extends Controller
         $fy = $this->fyRange($startMonth, $request->query('fy'));
         $today = Carbon::now()->startOfDay();
 
-        // ── Projects, Entities & Orders ──
+        // ── Projects, Entities & Orders (automatically scoped to logged-in company via TenantScope) ──
+        $authUser = $request->user();
+        $tenantId = ($authUser && ! $authUser->isSuperAdmin()) ? $authUser->tenant_id : null;
+
         $totalProjects = Project::count();
         $activeProjects = Project::where('is_active', true)->count();
         $totalTowers = Subproject::count();
         $totalVendors = Vendor::count();
         $totalClients = Client::count();
-        $totalMembers = User::whereIn('user_type', ['employee', 'admin'])->count();
+        $totalMembers = User::whereIn('user_type', ['employee', 'admin'])
+            ->when($tenantId, fn ($q) => $q->where('tenant_id', $tenantId))
+            ->count();
+
+        $projectIds = Project::pluck('id');
+        $woQuery = fn () => WorkOrder::whereIn('project_id', $projectIds);
+        $poQuery = fn () => PurchaseOrder::whereIn('project_id', $projectIds);
+
         $totalBudget = class_exists(Budget::class)
-            ? (float) Budget::where('status', 'validated')->sum('total_amount')
+            ? (float) Budget::whereIn('project_id', $projectIds)->where('status', 'validated')->sum('total_amount')
             : 0.0;
-        $totalWo = class_exists(WorkOrder::class) ? WorkOrder::count() : 0;
-        $closedWo = class_exists(WorkOrder::class) ? WorkOrder::where('status', 'closed')->count() : 0;
+        $totalWo = class_exists(WorkOrder::class) ? $woQuery()->count() : 0;
+        $closedWo = class_exists(WorkOrder::class) ? $woQuery()->where('status', 'closed')->count() : 0;
         $openWo = max(0, $totalWo - $closedWo);
-        $totalWoValue = class_exists(WorkOrder::class) ? (float) WorkOrder::sum('total_amount') : 0.0;
-        $totalPo = class_exists(PurchaseOrder::class) ? PurchaseOrder::count() : 0;
-        $totalPoValue = class_exists(PurchaseOrder::class) ? (float) PurchaseOrder::sum('total_amount') : 0.0;
+        $totalWoValue = class_exists(WorkOrder::class) ? (float) $woQuery()->sum('total_amount') : 0.0;
+        $totalPo = class_exists(PurchaseOrder::class) ? $poQuery()->count() : 0;
+        $totalPoValue = class_exists(PurchaseOrder::class) ? (float) $poQuery()->sum('total_amount') : 0.0;
+        $woIds = class_exists(WorkOrder::class) ? $woQuery()->pluck('id') : collect();
+        $poIds = class_exists(PurchaseOrder::class) ? $poQuery()->pluck('id') : collect();
         $pendingExtensions = class_exists(OrderDateExtensionRequest::class)
-            ? OrderDateExtensionRequest::where('status', 'pending')->count()
+            ? OrderDateExtensionRequest::where('status', 'pending')
+                ->where(function ($q) use ($woIds, $poIds) {
+                    $q->where(fn ($w) => $w->where('order_type', 'work_order')->whereIn('order_id', $woIds))
+                        ->orWhere(fn ($p) => $p->where('order_type', 'purchase_order')->whereIn('order_id', $poIds));
+                })->count()
             : 0;
 
-        // ── Abstracts ──
+        // ── Abstracts (scoped to this company's work orders) ──
         $abstractBills = AbstractBill::with([
             'workOrder:id,order_number,payment_duration,vendor_id,project_id',
             'workOrder.vendor:id,name',
@@ -298,7 +314,9 @@ class CustomDashboardController extends Controller
             'taxBills:id,abstract_bill_id,bill_number,invoice_number,invoice_date,submitted_at,status,total_amount,updated_at',
             'payments:id,abstract_bill_id,amount,payment_date',
             'approvals:id,abstract_bill_id,level,status,due_at,acted_at',
-        ])->get();
+        ])->whereIn('work_order_id', $woIds)->get();
+        $abstractBillIds = $abstractBills->pluck('id');
+        $taxBillIds = $abstractBills->flatMap(fn ($ab) => $ab->taxBills->pluck('id'))->values();
 
         $currentAbstract = $abstractBills->whereIn('status', ['draft', 'in_approval', 'abstract_approved'])->count();
         $pendingAbstract = $abstractBills->where('status', 'in_approval')->count();
@@ -346,14 +364,14 @@ class CustomDashboardController extends Controller
         $totalBilledValue = (float) $abstractBills->where('status', '!=', 'rejected')->sum('gross_amount');
 
         // Fill FY WO vs PO monthly buckets
-        foreach (WorkOrder::all(['id', 'order_date', 'created_at']) as $woRow) {
+        foreach ($woQuery()->get(['id', 'order_date', 'created_at']) as $woRow) {
             $d = $woRow->order_date ? Carbon::parse($woRow->order_date) : Carbon::parse($woRow->created_at);
             if ($d->between($fy['start'], $fy['end']) && isset($fyWoPoBuckets[$d->format('Y-m')])) {
                 $fyWoPoBuckets[$d->format('Y-m')]['a']++;
             }
         }
         if (class_exists(PurchaseOrder::class)) {
-            foreach (PurchaseOrder::all(['id', 'order_date', 'created_at']) as $poRow) {
+            foreach ($poQuery()->get(['id', 'order_date', 'created_at']) as $poRow) {
                 $d = $poRow->order_date ? Carbon::parse($poRow->order_date) : Carbon::parse($poRow->created_at);
                 if ($d->between($fy['start'], $fy['end']) && isset($fyWoPoBuckets[$d->format('Y-m')])) {
                     $fyWoPoBuckets[$d->format('Y-m')]['b']++;
@@ -491,8 +509,9 @@ class CustomDashboardController extends Controller
             }
         }
 
-        // ── Approval TAT & Timely vs Delayed Approved ──
-        $allAbstractApprovals = AbstractApproval::all(['id', 'status', 'due_at', 'acted_at', 'created_at']);
+        // ── Approval TAT & Timely vs Delayed Approved (scoped to this company) ──
+        $allAbstractApprovals = AbstractApproval::whereIn('abstract_bill_id', $abstractBillIds)
+            ->get(['id', 'status', 'due_at', 'acted_at', 'created_at']);
         foreach ($allAbstractApprovals as $ap) {
             $refDate = $ap->acted_at ? Carbon::parse($ap->acted_at) : ($ap->created_at ? Carbon::parse($ap->created_at) : Carbon::now());
             $inRange = $refDate->between($fy['start'], $fy['end']);
@@ -524,7 +543,8 @@ class CustomDashboardController extends Controller
             }
         }
 
-        $allTaxApprovals = TaxBillApproval::all(['id', 'status', 'acted_at', 'created_at']);
+        $allTaxApprovals = TaxBillApproval::whereIn('tax_bill_id', $taxBillIds)
+            ->get(['id', 'status', 'acted_at', 'created_at']);
         foreach ($allTaxApprovals as $ap) {
             if ($ap->status !== 'approved') {
                 continue;
@@ -551,6 +571,7 @@ class CustomDashboardController extends Controller
         }
 
         $recentPayments = Payment::with(['abstract.workOrder.vendor:id,name', 'abstract.taxBills:id,abstract_bill_id,bill_number'])
+            ->whereIn('abstract_bill_id', $abstractBillIds)
             ->latest('payment_date')
             ->latest('id')
             ->limit(10)
@@ -613,8 +634,8 @@ class CustomDashboardController extends Controller
             ];
         })->values()->all();
 
-        // ── Work Orders Status Table ──
-        $woRows = WorkOrder::with(['vendor:id,name', 'project:id,name', 'abstracts.payments:id,abstract_bill_id,amount'])
+        // ── Work Orders Status Table (scoped to this company) ──
+        $woRows = $woQuery()->with(['vendor:id,name', 'project:id,name', 'abstracts.payments:id,abstract_bill_id,amount'])
             ->latest('id')
             ->limit(15)
             ->get()

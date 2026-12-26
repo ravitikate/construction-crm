@@ -11,6 +11,7 @@ use App\Http\Controllers\ModuleController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\ProjectController;
 use App\Http\Controllers\RoleController;
+use App\Http\Controllers\SaasController;
 use App\Http\Controllers\SubprojectController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\EmployeeDirectoryController;
@@ -113,4 +114,19 @@ Route::middleware('auth:sanctum')->group(function () {
     // Modules manager (Settings → Modules) — admin only
     Route::get('/modules', [ModuleController::class, 'index'])->middleware('permission:permissions.manage');
     Route::put('/modules/{key}', [ModuleController::class, 'update'])->middleware('permission:permissions.manage');
+
+    // SaaS Super Admin Control Plane (companies, plans, add-ons, coupons, gateways, invoices)
+    Route::get('/saas/my-subscription', [SaasController::class, 'mySubscription']);
+    Route::get('/saas/overview', [SaasController::class, 'overview']);
+    Route::get('/saas/tenants/{tenant}/data', [SaasController::class, 'tenantData']);
+    Route::post('/saas/tenants', [SaasController::class, 'storeTenant']);
+    Route::put('/saas/tenants/{tenant}', [SaasController::class, 'updateTenant']);
+    Route::delete('/saas/tenants/{tenant}', [SaasController::class, 'destroyTenant']);
+    Route::post('/saas/plans', [SaasController::class, 'storePlan']);
+    Route::put('/saas/plans/{plan}', [SaasController::class, 'updatePlan']);
+    Route::delete('/saas/plans/{plan}', [SaasController::class, 'destroyPlan']);
+    Route::post('/saas/coupons', [SaasController::class, 'storeCoupon']);
+    Route::delete('/saas/coupons/{coupon}', [SaasController::class, 'destroyCoupon']);
+    Route::post('/saas/invoices', [SaasController::class, 'storeInvoice']);
+    Route::put('/saas/gateways', [SaasController::class, 'updateGateways']);
 });

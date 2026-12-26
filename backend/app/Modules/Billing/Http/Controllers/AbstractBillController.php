@@ -33,6 +33,7 @@ class AbstractBillController extends Controller
     {
         $user = $request->user();
         $q = AbstractBill::with(['workOrder.vendor:id,name', 'workOrder.project:id,name,short_code', 'workOrder.subproject:id,name'])
+            ->whereHas('workOrder.project')
             ->orderByDesc('id');
 
         if ($user->user_type === 'vendor') {
@@ -114,6 +115,7 @@ class AbstractBillController extends Controller
     public function accountsQueue(Request $request)
     {
         $q = AbstractBill::with(['workOrder.project', 'workOrder.subproject', 'workOrder.vendor', 'taxBills'])
+            ->whereHas('workOrder.project')
             ->where('status', 'approved')
             ->whereHas('taxBills', fn ($tb) => $tb->where('status', 'approved'))
             ->orderByDesc('id');

@@ -14,6 +14,10 @@ class UserController extends Controller
     public function index(Request $request)
     {
         $q = User::with('role:id,name,slug', 'vendor:id,name', 'client:id,name', 'department:id,name', 'designation:id,name')->orderBy('name')->orderBy('id');
+        $authUser = $request->user();
+        if ($authUser) {
+            $q->where('tenant_id', $authUser->tenant_id ?? 1);
+        }
         if ($request->filled('search')) {
             $s = $request->search;
             $q->where(fn ($w) => $w->where('name', 'like', "%{$s}%")->orWhere('email', 'like', "%{$s}%")->orWhere('username', 'like', "%{$s}%"));
@@ -53,8 +57,10 @@ class UserController extends Controller
             'can_instance_debit' => 'nullable|boolean',
         ]);
 
+        $authUser = $request->user();
         $user = User::create([
             ...$data,
+            'tenant_id' => ($authUser && ! $authUser->isSuperAdmin()) ? $authUser->tenant_id : ($data['tenant_id'] ?? ($authUser?->tenant_id ?? 1)),
             'password' => Hash::make($data['password']),
             'user_type' => $data['user_type'] ?? 'employee',
             'is_active' => true,

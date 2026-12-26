@@ -3,7 +3,14 @@
 import { beginDataLoad, endDataLoad } from '@/lib/loading';
 
 const TOKEN_KEY = 'buildbill_token';
+const GET_CACHE_TTL_MS = 15000;
 const inflightGets = new Map();
+const getCache = new Map();
+
+export function clearApiCache() {
+  getCache.clear();
+  inflightGets.clear();
+}
 
 export function getToken() {
   if (typeof window === 'undefined') return null;
@@ -11,14 +18,24 @@ export function getToken() {
 }
 export function setToken(t) {
   if (typeof window === 'undefined') return;
+  clearApiCache();
   if (t) localStorage.setItem(TOKEN_KEY, t);
   else localStorage.removeItem(TOKEN_KEY);
 }
 
-export async function api(path, { method = 'GET', body, formData, silent = false } = {}) {
+export async function api(path, { method = 'GET', body, formData, silent = false, fresh = false } = {}) {
   const upperMethod = method.toUpperCase();
   const isGet = upperMethod === 'GET';
   const trackLoad = !silent;
+  const cacheableGet = isGet && !formData && !path.startsWith('/me');
+
+  // Serve recent identical GET responses immediately (cleared on any write or token change).
+  if (cacheableGet && !fresh) {
+    const hit = getCache.get(path);
+    if (hit && Date.now() - hit.ts < GET_CACHE_TTL_MS) {
+      return hit.data;
+    }
+  }
 
   // Deduplicate concurrent identical GET requests (e.g. Strict Mode / dual widgets)
   if (isGet && !formData && inflightGets.has(path)) {
@@ -52,6 +69,11 @@ export async function api(path, { method = 'GET', body, formData, silent = false
           setToken(null);
         }
         throw err;
+      }
+      if (cacheableGet) {
+        getCache.set(path, { data, ts: Date.now() });
+      } else if (!isGet) {
+        getCache.clear();
       }
       return data;
     } finally {

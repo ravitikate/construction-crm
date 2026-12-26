@@ -14,6 +14,7 @@ export default {
     {
       group: true, groupKey: 'settings-group', label: 'Settings', icon: IcSettings, adminOnly: true,
       children: [
+        { href: '/my-plan', label: 'My Plan & Invoices', icon: IcBuilding, adminOnly: true },
         { href: '/settings/landing-page', label: 'Landing Page', icon: IcGrid, perm: ['landing', 'manage'] },
         { href: '/settings/custom-dashboard', label: 'Custom Dashboard', icon: IcGrid, perm: ['custom_dashboard', 'manage'] },
         { href: '/settings/branding', label: 'Branding', icon: IcBuilding, perm: ['branding', 'manage'] },

@@ -2,12 +2,15 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Vendor extends Model
 {
-    protected $fillable = ['name', 'contact_person', 'email', 'phone', 'gstin', 'pan', 'address', 'category'];
+    use BelongsToTenant;
+
+    protected $fillable = ['tenant_id', 'name', 'contact_person', 'email', 'phone', 'gstin', 'pan', 'address', 'category'];
 
     public function users(): HasMany
     {

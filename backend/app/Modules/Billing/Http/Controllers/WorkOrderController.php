@@ -25,6 +25,7 @@ class WorkOrderController extends Controller
     {
         $user = $request->user();
         $q = WorkOrder::with(['project:id,name,short_code', 'subproject:id,name', 'vendor:id,name', 'billingCompany:id,name'])
+            ->whereHas('project')
             ->withCount('items', 'abstracts')
             ->orderByDesc('id');
 

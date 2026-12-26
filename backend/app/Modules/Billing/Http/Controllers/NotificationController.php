@@ -12,7 +12,7 @@ class NotificationController extends Controller
     {
         $user = $request->user();
         $q = NotificationLog::orderByDesc('id');
-        if ($user->user_type === 'vendor') {
+        if (! $user->isSuperAdmin()) {
             $q->where('user_id', $user->id);
         }
         if ($request->filled('channel')) $q->where('channel', $request->channel);

@@ -10,19 +10,25 @@ import { setActiveTimezone } from '@/lib/format';
  */
 
 let cache = null;
+let inflight = null;
 const listeners = new Set();
 
 function emit() { listeners.forEach((l) => l(cache)); }
 
 export async function loadOptions(force = false) {
   if (cache && !force) return cache;
-  try {
-    cache = await apiGet('/settings/options');
-    const activeTz = cache?.timezone?.[0]?.meta || cache?.timezone?.[0]?.label;
-    if (activeTz) setActiveTimezone(activeTz);
-    emit();
-  } catch { /* settings module unavailable → dropdowns fall back to plain inputs */ }
-  return cache;
+  if (inflight && !force) return inflight;
+  inflight = (async () => {
+    try {
+      cache = await apiGet('/settings/options', { silent: true, fresh: force });
+      const activeTz = cache?.timezone?.[0]?.meta || cache?.timezone?.[0]?.label;
+      if (activeTz) setActiveTimezone(activeTz);
+      emit();
+    } catch { /* settings module unavailable → dropdowns fall back to plain inputs */ }
+    finally { inflight = null; }
+    return cache;
+  })();
+  return inflight;
 }
 
 export function useOptions() {

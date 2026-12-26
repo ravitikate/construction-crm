@@ -271,6 +271,16 @@ table.tbl td.num, table.tbl th.num { text-align: right; white-space: nowrap; fon
 .dash-grid .dash-span-third { grid-column: span 2; }
 .dash-grid .dash-span-half { grid-column: span 3; }
 .dash-grid .dash-span-full { grid-column: 1 / -1; }
+.saas-kpi-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 1100px) { .saas-kpi-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; } .saas-kpi-last { grid-column: span 2; } }
+@media (max-width: 640px) {
+  .saas-kpi-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .saas-kpi-strip .stat { padding: 8px 9px !important; min-width: 0; }
+  .saas-kpi-strip .stat .lbl { font-size: 9.5px; }
+  .saas-kpi-strip .stat .val { font-size: 16px; }
+  .saas-kpi-strip .stat .sub { font-size: 9.5px; }
+  .saas-kpi-last { grid-column: span 2; }
+}
 .global-center-loader {
   position: fixed;
   inset: 0;

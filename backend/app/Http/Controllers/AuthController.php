@@ -49,8 +49,8 @@ class AuthController extends Controller
 
     public static function payload(User $user): array
     {
-        $user->loadMissing('role.permissions', 'vendor', 'client', 'billingCompany', 'department', 'designation');
-        $permissions = $user->isAdmin()
+        $user->loadMissing('role.permissions', 'tenant.plan', 'vendor', 'client', 'billingCompany', 'department', 'designation');
+        $permissions = $user->isSuperAdmin()
             ? [['module' => '*', 'action' => '*']]
             : $user->role?->permissions->map(fn ($p) => ['module' => $p->module, 'action' => $p->action])->values()->all() ?? [];
 
@@ -61,6 +61,9 @@ class AuthController extends Controller
             'email' => $user->email,
             'phone' => $user->phone,
             'user_type' => $user->user_type,
+            'tenant_id' => $user->tenant_id,
+            'tenant_name' => $user->tenant?->company_name,
+            'is_super_admin' => $user->isSuperAdmin(),
             'is_admin' => $user->isAdmin(),
             'can_instance_debit' => (bool) $user->can_instance_debit,
             'department_id' => $user->department_id, 'department' => $user->department?->name,
@@ -70,7 +73,7 @@ class AuthController extends Controller
             'client_id' => $user->client_id,
             'billing_company_id' => $user->billing_company_id,
             'permissions' => $permissions,
-            'modules' => \App\Support\ModuleRegistry::flags(),
+            'modules' => $user->effectiveModules(),
         ];
     }
 }

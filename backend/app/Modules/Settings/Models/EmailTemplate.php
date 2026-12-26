@@ -2,6 +2,7 @@
 
 namespace App\Modules\Settings\Models;
 
+use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -11,7 +12,9 @@ use Illuminate\Database\Eloquent\Model;
  */
 class EmailTemplate extends Model
 {
-    protected $fillable = ['event_key', 'label', 'subject', 'body', 'is_active'];
+    use BelongsToTenant;
+
+    protected $fillable = ['tenant_id', 'event_key', 'label', 'subject', 'body', 'is_active'];
 
     protected $casts = ['is_active' => 'boolean'];
 

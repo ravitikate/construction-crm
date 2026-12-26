@@ -19,7 +19,7 @@ const MODULE_LABELS = {
   permissions: 'Roles & Permissions', modules: 'Modules Manager', masters: 'Settings Masters',
   branding: 'Branding Settings', display_settings: 'Display Settings',
   notification_settings: 'Notification Settings', custom_notifications: 'Notifications', email_templates: 'Email Templates',
-  notifications: 'Notifications', activity_logs: 'Activity Log', landing: 'Landing Page',
+  notifications: 'Notifications', activity_logs: 'Activity Log', landing: 'Landing Page', saas: 'SaaS Platform (Super Admin)',
 };
 
 // Map each permission module to the system module that owns it (disabled modules auto-hide here)

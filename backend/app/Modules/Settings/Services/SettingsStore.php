@@ -35,14 +35,35 @@ class SettingsStore
         ],
     ];
 
+    private static function scopedGroup(string $group): string
+    {
+        // Keep platform-wide SaaS gateway settings strictly global
+        if (str_starts_with($group, 'saas_')) {
+            return $group;
+        }
+        $user = auth()->user();
+        if ($user && ! $user->isSuperAdmin() && $user->tenant_id) {
+            return "{$group}_t{$user->tenant_id}";
+        }
+        return $group;
+    }
+
     public static function get(string $group, string $key, mixed $default = null): mixed
     {
         try {
             if (! Schema::hasTable('setting_values')) {
                 return $default;
             }
-            $row = SettingValue::where('group', $group)->where('key', $key)->first();
-            return $row ? $row->value : $default;
+            $scoped = self::scopedGroup($group);
+            $row = SettingValue::where('group', $scoped)->where('key', $key)->first();
+            if ($row) {
+                return $row->value;
+            }
+            // Do not leak Super Admin / global settings into tenant-scoped pages
+            if ($scoped !== $group) {
+                return $default;
+            }
+            return $default;
         } catch (\Throwable $e) {
             return $default;
         }
@@ -60,7 +81,7 @@ class SettingsStore
     public static function put(string $group, string $key, mixed $value): void
     {
         SettingValue::updateOrCreate(
-            ['group' => $group, 'key' => $key],
+            ['group' => self::scopedGroup($group), 'key' => $key],
             ['value' => $value]
         );
     }

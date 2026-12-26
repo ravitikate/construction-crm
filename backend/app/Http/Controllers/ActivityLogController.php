@@ -13,6 +13,11 @@ class ActivityLogController extends Controller
     public function index(Request $request)
     {
         $q = ActivityLog::query()->orderByDesc('id');
+        $user = $request->user();
+        if ($user && ! $user->isSuperAdmin() && $user->tenant_id) {
+            $tenantUserIds = \App\Models\User::where('tenant_id', $user->tenant_id)->pluck('id');
+            $q->whereIn('user_id', $tenantUserIds);
+        }
 
         if ($request->filled('q')) {
             $s = $request->q;

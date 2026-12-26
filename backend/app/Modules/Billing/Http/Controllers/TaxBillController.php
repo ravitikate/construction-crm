@@ -13,7 +13,7 @@ class TaxBillController extends Controller
 {
     public function index(Request $request)
     {
-        $q=TaxBill::with(['abstract.workOrder.project:id,name','abstract.workOrder.subproject:id,name','abstract.workOrder.vendor:id,name','approvals.approver:id,name'])->orderByDesc('id');
+        $q=TaxBill::with(['abstract.workOrder.project:id,name','abstract.workOrder.subproject:id,name','abstract.workOrder.vendor:id,name','approvals.approver:id,name'])->whereHas('abstract.workOrder.project')->orderByDesc('id');
         if($request->user()->user_type==='vendor') $q->whereHas('abstract.workOrder',fn($w)=>$w->where('vendor_id',$request->user()->vendor_id));
         if($request->filled('status')) $q->where('status',$request->query('status'));
         if($request->filled('project_id')) $q->whereHas('abstract.workOrder',fn($w)=>$w->where('project_id',$request->query('project_id')));

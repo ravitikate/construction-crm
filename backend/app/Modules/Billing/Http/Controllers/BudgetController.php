@@ -24,6 +24,7 @@ class BudgetController extends Controller
     public function index(Request $request)
     {
         $q = Budget::with(['project:id,name,short_code', 'subproject:id,name', 'creator:id,name'])
+            ->whereHas('project')
             ->withCount('items')
             ->orderByDesc('id');
 

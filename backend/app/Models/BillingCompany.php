@@ -2,13 +2,16 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class BillingCompany extends Model
 {
-    protected $fillable = ['client_id', 'name', 'email', 'phone', 'gstin', 'address'];
+    use BelongsToTenant;
+
+    protected $fillable = ['tenant_id', 'client_id', 'name', 'email', 'phone', 'gstin', 'address'];
 
     public function client(): BelongsTo
     {

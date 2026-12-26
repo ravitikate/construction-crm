@@ -27,6 +27,7 @@ const VENDOR_PAGES = ['/dashboard', '/work-orders', '/purchase-orders', '/bills'
 
 function itemVisible(item, user) {
   if (user.user_type === 'vendor') return VENDOR_PAGES.includes(item.href);
+  if (item.superAdminOnly) return !!user.is_super_admin;
   if (item.adminOnly) return !!user.is_admin;
   return hasPerm(user, item.perm[0], item.perm[1]);
 }
@@ -256,7 +257,7 @@ export default function AppShell({ children, title, crumbs }) {
           <div className="right">
             <AppearanceMenu />
             {canInstanceDebit && <button type="button" className="btn sm icon-action" onClick={openInstanceDebit} aria-label="Create one-time instance debit" title="Create one-time instance debit"><IcPlus /></button>}
-            <NotificationBell />
+            <NotificationBell userId={user.id} />
             <div className="user-chip" title={user.email}>
               <span className="avatar">{initials}</span>
               <div>
@@ -304,25 +305,37 @@ export default function AppShell({ children, title, crumbs }) {
 }
 
 /** Header notification bell with live count badge and clickable dropdown list. */
-function NotificationBell() {
+const NOTIF_CACHE_TTL_MS = 60000;
+let notifCache = { userId: null, items: [], count: 0, ts: 0 };
+
+function NotificationBell({ userId }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [items, setItems] = useState([]);
-  const [count, setCount] = useState(0);
+  const sameUser = notifCache.userId === userId;
+  const [items, setItems] = useState(sameUser ? notifCache.items : []);
+  const [count, setCount] = useState(sameUser ? notifCache.count : 0);
   const ref = useRef(null);
 
-  useEffect(() => {
-    let active = true;
-    apiGet('/notifications?page=1&per_page=10')
+  const loadNotifications = (force = false) => {
+    if (!force && notifCache.userId === userId && notifCache.ts && Date.now() - notifCache.ts < NOTIF_CACHE_TTL_MS) {
+      setItems(notifCache.items);
+      setCount(notifCache.count);
+      return;
+    }
+    apiGet('/notifications?page=1&per_page=10', { silent: true, fresh: force })
       .then((res) => {
-        if (!active) return;
         const list = Array.isArray(res) ? res : (res?.data || []);
+        const total = res?.total ?? list.length;
+        notifCache = { userId, items: list, count: total, ts: Date.now() };
         setItems(list);
-        setCount(res?.total ?? list.length);
+        setCount(total);
       })
       .catch(() => {});
-    return () => { active = false; };
-  }, []);
+  };
+
+  useEffect(() => {
+    loadNotifications(false);
+  }, [userId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const onDoc = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
@@ -339,7 +352,13 @@ function NotificationBell() {
   return (
     <div ref={ref} style={{ position: 'relative' }}>
       <button type="button" className="btn sm ghost icon-action" aria-label="Notifications" title="Notifications"
-        onClick={() => setOpen((v) => !v)} style={{ position: 'relative', color: 'var(--text-2)' }}>
+        onClick={() => {
+          setOpen((v) => {
+            const next = !v;
+            if (next) loadNotifications(true);
+            return next;
+          });
+        }} style={{ position: 'relative', color: 'var(--text-2)' }}>
         <IcBell />
         {count > 0 && (
           <span style={{

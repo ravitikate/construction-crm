@@ -20,6 +20,7 @@ class PurchaseOrderController extends Controller
     {
         $user = $request->user();
         $q = PurchaseOrder::with(['project:id,name,short_code', 'subproject:id,name', 'vendor:id,name', 'billingCompany:id,name'])
+            ->whereHas('project')
             ->withCount('items')
             ->orderByDesc('id');
 

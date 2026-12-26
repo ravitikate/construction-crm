@@ -75,7 +75,9 @@ class CustomNotificationController extends Controller
             ], 422);
         }
 
+        $authUser = $request->user();
         $recipients = User::query()
+            ->when($authUser && ! $authUser->isSuperAdmin() && $authUser->tenant_id, fn ($q) => $q->where('tenant_id', $authUser->tenant_id))
             ->where(function ($q) {
                 $q->where('is_active', true)->orWhereNull('is_active');
             })

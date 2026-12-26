@@ -17,6 +17,7 @@ export default {
     { href: '/vendors', label: 'Vendors', icon: IcTruck, perm: ['vendors', 'view'] },
     { href: '/products', label: 'Products', icon: IcGrid, perm: ['products', 'view'] },
     { href: '/settings/custom-notifications', label: 'Notifications', icon: IcBellRing, perm: ['custom_notifications', 'view'] },
+    { href: '/saas', label: 'SaaS Control', icon: IcShield, superAdminOnly: true },
     {
       group: true, groupKey: 'settings-group', label: 'Settings', icon: IcSettings, adminOnly: true,
       children: [

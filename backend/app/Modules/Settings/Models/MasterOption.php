@@ -2,10 +2,12 @@
 
 namespace App\Modules\Settings\Models;
 
+use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Model;
 
 class MasterOption extends Model
 {
+    use BelongsToTenant;
     /**
      * Dropdown masters used across the app:
      *  - location / unit / gst_rate / retention_rate  (original)
@@ -24,7 +26,7 @@ class MasterOption extends Model
 
     public const PERCENT_TYPES = ['gst_rate', 'retention_rate', 'tds_rate'];
 
-    protected $fillable = ['type', 'label', 'value', 'meta', 'is_active', 'sort_order'];
+    protected $fillable = ['tenant_id', 'type', 'label', 'value', 'meta', 'is_active', 'sort_order'];
 
     protected $casts = ['is_active' => 'boolean', 'value' => 'float'];
 }
