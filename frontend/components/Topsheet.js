@@ -48,33 +48,122 @@ export default function Topsheet({ ts }) {
   ];
 
   const net = ts.net_certified || ts.net || {};
+  const watermark = ts.watermark || {};
+  const effectiveLogoUrl = watermark.logo_url || '/visioner-one-logo.svg';
+  const tsCfg = {
+    show_watermark: true,
+    watermark_style: 'both',
+    watermark_text: '',
+    watermark_opacity: 0.065,
+    show_logo: true,
+    logo_position: 'top-left',
+    footer_note: 'ACCOUNTS DEPARTMENT TO CHECK STATUTORY REQUIREMENT',
+    ...(ts.topsheet_settings || {}),
+  };
+  const wmText = (tsCfg.watermark_text || watermark.company_name || '').trim();
+  const wmShowLogo = tsCfg.show_watermark && (tsCfg.watermark_style === 'both' || tsCfg.watermark_style === 'logo') && effectiveLogoUrl;
+  const wmShowText = tsCfg.show_watermark && (tsCfg.watermark_style === 'both' || tsCfg.watermark_style === 'text') && wmText;
+  const wmOpacity = Math.min(0.35, Math.max(0.02, Number(tsCfg.watermark_opacity ?? 0.065)));
+  const logoPos = tsCfg.logo_position || 'top-left';
+  const showTopLogo = tsCfg.show_logo && effectiveLogoUrl && logoPos.startsWith('top-');
+  const showBottomLogo = tsCfg.show_logo && effectiveLogoUrl && logoPos.startsWith('bottom-');
+  const topJustify = logoPos === 'top-left' ? 'flex-start' : logoPos === 'top-right' ? 'flex-end' : 'center';
+  const bottomJustify = logoPos === 'bottom-left' ? 'flex-start' : logoPos === 'bottom-right' ? 'flex-end' : 'center';
+  const checkedBy = Array.isArray(ts.checked_by) && ts.checked_by.length > 0
+    ? ts.checked_by.slice(-5)
+    : [];
 
   return (
     <div className="topsheet-wrap print-area">
       <style>{`
-        .topsheet-wrap { background: #fff; color: #1c2430; border: 1px solid #e2e6ee; border-radius: 10px; padding: 22px 24px; overflow-x: auto; }
-        .ts-title { text-align: center; font-size: 16px; font-weight: 800; color: #1c2430; margin: 4px 0 14px; letter-spacing: .02em; }
-        .ts-tbl { width: 100%; border-collapse: collapse; font-size: 12px; color: #1c2430; }
+        .topsheet-wrap { position: relative; background: #fff; color: #1c2430; border: 1px solid #e2e6ee; border-radius: 10px; padding: 22px 24px; overflow: hidden; }
+        .ts-watermark { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; pointer-events: none; user-select: none; transform: rotate(-28deg); z-index: 0; }
+        .ts-watermark img { max-width: 240px; max-height: 120px; object-fit: contain; filter: grayscale(100%); }
+        .ts-watermark span { font-size: 38px; font-weight: 900; letter-spacing: .12em; text-transform: uppercase; color: #1c2430; text-align: center; line-height: 1.1; }
+        .ts-content { position: relative; z-index: 1; overflow-x: auto; }
+        .ts-logo-bar { display: flex; align-items: center; margin-bottom: 6px; }
+        .ts-logo-bar.bottom { margin-top: 10px; margin-bottom: 0; }
+        .ts-logo-bar img { max-height: 40px; max-width: 150px; object-fit: contain; }
+        .ts-title-row { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 2px 0 12px; }
+        .ts-title-row img { max-height: 36px; max-width: 120px; object-fit: contain; }
+        .ts-title { text-align: center; font-size: 16px; font-weight: 800; color: #1c2430; margin: 0; letter-spacing: .02em; }
+        .ts-tbl { width: 100%; border-collapse: collapse; font-size: 12px; color: #1c2430; background: transparent; }
         .ts-tbl td { border: 1px solid #cfd6e0; padding: 6px 8px; vertical-align: middle; color: #1c2430; }
-        .ts-k { color: #333; background: #fbfcfd; }
+        .ts-k { color: #333; background: rgba(251, 252, 253, 0.85); }
         .ts-nm { color: #1c2430; }
         .ts-head td { background: #8a8f98; color: #fff; font-weight: 800; letter-spacing: .03em; font-size: 11px; text-transform: uppercase; border-color: #7b8089; }
-        .ts-lbl { color: #333; width: 22%; background: #fbfcfd; }
+        .ts-lbl { color: #333; width: 22%; background: rgba(251, 252, 253, 0.85); }
         .ts-val { text-align: right; white-space: nowrap; color: #1c2430; font-variant-numeric: tabular-nums; }
         .ts-strong td { font-weight: 800; }
-        .ts-total td { background: #f1f3f6; color: #1c2430; font-weight: 800; }
-        .ts-net td.ts-lbl { background: #e8edf5; color: #1c2430; }
+        .ts-total td { background: rgba(241, 243, 246, 0.88); color: #1c2430; font-weight: 800; }
+        .ts-net td.ts-lbl { background: rgba(232, 237, 245, 0.9); color: #1c2430; }
         .ts-note td { font-size: 11px; font-weight: 700; letter-spacing: .02em; color: #1c2430; }
-        .ts-checked { display: grid; grid-template-columns: repeat(5, 1fr); border: 1px solid #cfd6e0; border-top: none; }
-        .ts-checked div { padding: 8px 8px 26px; font-size: 11px; font-weight: 700; color: #1c2430; border-right: 1px solid #cfd6e0; }
-        .ts-checked div:last-child { border-right: none; }
-        .ts-checked div span { display: block; font-weight: 400; color: #667; margin-top: 8px; }
+        .ts-checked { display: grid; border: 1px solid #cfd6e0; border-top: none; }
+        .ts-checked-cell { padding: 8px 10px 10px; font-size: 11px; color: #1c2430; border-right: 1px solid #cfd6e0; display: flex; flex-direction: column; align-items: center; text-align: center; justify-content: space-between; min-height: 98px; gap: 4px; }
+        .ts-checked-cell:last-child { border-right: none; }
+        .ts-checked-lbl { font-size: 10px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: #475569; }
+        .ts-sig-box { height: 42px; display: flex; align-items: center; justify-content: center; width: 100%; }
+        .ts-sig-box img { max-height: 40px; max-width: 120px; object-fit: contain; }
+        .ts-sig-name { font-size: 11.5px; font-weight: 700; color: #1c2430; line-height: 1.2; }
+        .ts-sig-meta { font-size: 9.5px; color: #64748b; line-height: 1.2; }
+        .ts-sig-status { font-size: 9px; font-weight: 700; text-transform: uppercase; padding: 1px 6px; border-radius: 99px; }
+        .ts-sig-status.approved { background: #dcfce7; color: #166534; }
+        .ts-sig-status.pending { background: #fef3c7; color: #92400e; }
+        .ts-sig-status.skipped { background: #e2e8f0; color: #475569; }
+        .ts-sig-status.rejected { background: #fee2e2; color: #991b1b; }
         @media print {
-          .topsheet-wrap { border: none; padding: 0; border-radius: 0; }
-          .ts-tbl td, .ts-checked, .ts-checked div { border-color: #333 !important; }
+          @page { size: A4 portrait; margin: 6mm; }
+          .topsheet-wrap {
+            border: none;
+            padding: 0;
+            border-radius: 0;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+            page-break-inside: avoid;
+            break-inside: avoid;
+            max-height: 282mm;
+            overflow: hidden;
+          }
+          .ts-content { overflow: visible !important; }
+          .ts-logo-bar { margin-bottom: 4px; }
+          .ts-logo-bar.bottom { margin-top: 5px; }
+          .ts-logo-bar img { max-height: 28px; }
+          .ts-title-row { margin: 0 0 5px; gap: 8px; }
+          .ts-title-row img { max-height: 26px; }
+          .ts-title { font-size: 13.5px; }
+          .ts-tbl { font-size: 9.5px; line-height: 1.18; }
+          .ts-tbl td { padding: 2.5px 5px; border-color: #333 !important; }
+          .ts-head td { font-size: 9px; padding: 2.5px 5px; }
+          .ts-note td { font-size: 8.5px; }
+          .ts-checked { border-color: #333 !important; page-break-inside: avoid; break-inside: avoid; }
+          .ts-checked-cell { padding: 4px 6px; min-height: 62px; gap: 2px; border-color: #333 !important; }
+          .ts-checked-lbl { font-size: 8px; }
+          .ts-sig-box { height: 28px; }
+          .ts-sig-box img { max-height: 26px; max-width: 96px; }
+          .ts-sig-name { font-size: 9.5px; }
+          .ts-sig-meta { font-size: 8px; }
+          .ts-sig-status { font-size: 7.5px; padding: 0 5px; }
+          .ts-watermark img { max-width: 200px; max-height: 95px; }
+          .ts-watermark span { font-size: 32px; }
         }
       `}</style>
-      <div className="ts-title">Top Sheet</div>
+      {(wmShowLogo || wmShowText) && (
+        <div className="ts-watermark" aria-hidden="true" style={{ opacity: wmOpacity }}>
+          {wmShowLogo && <img src={effectiveLogoUrl} alt="" />}
+          {wmShowText && <span>{wmText}</span>}
+        </div>
+      )}
+      <div className="ts-content">
+      <div className="ts-title-row" style={{ position: 'relative', minHeight: 38 }}>
+        {showTopLogo && logoPos === 'top-left' && (
+          <img src={effectiveLogoUrl} alt={watermark.company_name || 'Company logo'} style={{ position: 'absolute', left: 0, top: '50%', transform: 'translateY(-50%)', maxHeight: 34, maxWidth: 140, objectFit: 'contain' }} />
+        )}
+        {showTopLogo && logoPos === 'top-center' && <img src={effectiveLogoUrl} alt={watermark.company_name || 'Company logo'} />}
+        <div className="ts-title">Top Sheet</div>
+        {showTopLogo && logoPos === 'top-right' && (
+          <img src={effectiveLogoUrl} alt={watermark.company_name || 'Company logo'} style={{ position: 'absolute', right: 0, top: '50%', transform: 'translateY(-50%)', maxHeight: 34, maxWidth: 140, objectFit: 'contain' }} />
+        )}
+      </div>
 
       <table className="ts-tbl">
         <tbody>
@@ -164,11 +253,39 @@ export default function Topsheet({ ts }) {
         </tbody>
       </table>
 
-      {/* ── CHECKED BY row ── */}
-      <div className="ts-checked">
-        {(ts.checked_by || ['', '', '', '', '']).map((v, i) => (
-          <div key={i}>CHECKED BY<span>{v || '..'}</span></div>
-        ))}
+      {/* ── CHECKED BY row (actual approvers; last 5 if more than 5 levels) ── */}
+      {checkedBy.length > 0 && (
+        <div className="ts-checked" style={{ gridTemplateColumns: `repeat(${checkedBy.length}, minmax(0, 1fr))` }}>
+          {checkedBy.map((item, i) => {
+            const isObj = item && typeof item === 'object';
+            const status = isObj ? String(item.status || 'pending').toLowerCase() : 'pending';
+            return (
+              <div key={isObj ? `lv-${item.level}-${i}` : i} className="ts-checked-cell">
+                <div className="ts-checked-lbl">{isObj ? `L${item.level} • CHECKED BY` : 'CHECKED BY'}</div>
+                <div className="ts-sig-box">
+                  {isObj && item.signature_url
+                    ? <img src={item.signature_url} alt={`${item.name} signature`} />
+                    : <span className={`ts-sig-status ${status}`}>{status}</span>}
+                </div>
+                <div>
+                  <div className="ts-sig-name">{isObj ? item.name : (item || '—')}</div>
+                  {isObj && (item.designation || item.role) && (
+                    <div className="ts-sig-meta">{item.designation || item.role}</div>
+                  )}
+                  {isObj && item.acted_at && (
+                    <div className="ts-sig-meta">{item.acted_at}</div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {showBottomLogo && (
+        <div className="ts-logo-bar bottom" style={{ justifyContent: bottomJustify }}>
+          <img src={effectiveLogoUrl} alt={watermark.company_name || 'Company logo'} />
+        </div>
+      )}
       </div>
     </div>
   );

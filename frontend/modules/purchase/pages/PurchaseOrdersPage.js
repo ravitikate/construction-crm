@@ -74,7 +74,7 @@ export default function PurchaseOrdersPage({ embedded = false, defaultProjectId 
   }, [page, search, statusFilter, defaultProjectId, defaultSubprojectId, toast]);
 
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { apiGet('/products?active=1').then((r) => setProducts(Array.isArray(r) ? r : (r?.data || []))).catch(() => {}); }, []);
+  useEffect(() => { apiGet('/products?active=1&page=1&per_page=100').then((r) => setProducts(Array.isArray(r) ? r : (r?.data || []))).catch(() => {}); }, []);
 
   const loadFormOptions = async () => {
     const [vendorResult, companyResult, projectResult] = await Promise.all([

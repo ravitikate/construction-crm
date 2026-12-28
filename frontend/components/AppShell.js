@@ -47,6 +47,8 @@ export default function AppShell({ children, title, crumbs }) {
   const [instanceForm, setInstanceForm] = useState({ assigned_user_id: '', vendor_id: '', work_order_id: '', head: '', amount: '', reason: '' });
   const [instanceBusy, setInstanceBusy] = useState(false);
   const [instanceMsg, setInstanceMsg] = useState('');       // expanded/collapsed per group label
+  const instanceSearchTimers = useRef({});
+  const instanceSearchSequence = useRef({});
 
   useEffect(() => {
     if (!loading && !user) router.replace('/login');
@@ -117,7 +119,7 @@ export default function AppShell({ children, title, crumbs }) {
   };
 
   if (loading || !user) {
-    return <div style={{ padding: 60, textAlign: 'center' }}><span className="spinner" /> Loading…</div>;
+    return null;
   }
 
   const initials = user.name.split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase();
@@ -171,11 +173,35 @@ export default function AppShell({ children, title, crumbs }) {
     </Link>
   ));
   const canInstanceDebit = !!(user.is_admin || user.can_instance_debit);
+  const searchInstanceOptions = (key, endpoint, query, selectedId, filters = {}) => {
+    clearTimeout(instanceSearchTimers.current[key]);
+    const sequence = (instanceSearchSequence.current[key] || 0) + 1;
+    instanceSearchSequence.current[key] = sequence;
+    instanceSearchTimers.current[key] = setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ page: '1', per_page: '100', ...filters });
+        if (query.trim()) params.set('search', query.trim());
+        const result = await apiGet(`${endpoint}?${params}`, { silent: true });
+        if (instanceSearchSequence.current[key] !== sequence) return;
+        const rows = result.data || [];
+        setInstanceData((previous) => {
+          const selected = previous[key].find((item) => String(item.id) === String(selectedId));
+          const preserved = selected && !rows.some((item) => String(item.id) === String(selected.id)) ? [selected] : [];
+          return { ...previous, [key]: [...preserved, ...rows] };
+        });
+      } catch (error) {
+        setInstanceMsg(error.message || 'Could not search options');
+      }
+    }, 250);
+  };
   const openInstanceDebit = async () => {
     setInstanceOpen(true); setInstanceMsg('');
     try {
-      const calls = [apiGet('/vendors'), apiGet('/work-orders')];
-      if (user.is_admin) calls.push(apiGet('/users'));
+      const calls = [
+        apiGet('/vendors?page=1&per_page=100'),
+        apiGet('/work-orders?page=1&per_page=100'),
+      ];
+      if (user.is_admin) calls.push(apiGet('/users?user_type=team&page=1&per_page=100'));
       const [v,w,u] = await Promise.all(calls);
       setInstanceData({ vendors: v.data || v || [], workOrders: w.data || w || [], users: u?.data || u || [] });
       setInstanceForm(f => ({ ...f, assigned_user_id: user.is_admin ? (f.assigned_user_id || '') : user.id }));
@@ -294,9 +320,9 @@ export default function AppShell({ children, title, crumbs }) {
         document.body
       )}
       {instanceOpen && <Modal title="Assign Instance Debit" onClose={()=>setInstanceOpen(false)} footer={<><button className="btn" onClick={()=>setInstanceOpen(false)}>Close</button><button className="btn primary" disabled={instanceBusy} onClick={()=>document.getElementById('instance-debit-form')?.requestSubmit()}>{instanceBusy?'Saving…':'Assign debit'}</button></>}><form id="instance-debit-form" className="form-grid" onSubmit={createInstanceDebit}>
-        {user.is_admin && <div className="field span-full"><label>Employee *</label><SearchableSelect required className="input" value={instanceForm.assigned_user_id} onChange={e=>setInstanceForm({...instanceForm,assigned_user_id:e.target.value})}><option value="">Select employee</option>{instanceData.users.filter(x=>x.user_type!=='vendor').map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</SearchableSelect></div>}
-        <div className="field span-full"><label>Vendor *</label><SearchableSelect required className="input" value={instanceForm.vendor_id} onChange={e=>setInstanceForm({...instanceForm,vendor_id:e.target.value,work_order_id:''})}><option value="">Select vendor</option>{instanceData.vendors.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</SearchableSelect></div>
-        <div className="field span-full"><label>Work order (optional)</label><SearchableSelect className="input" value={instanceForm.work_order_id} onChange={e=>setInstanceForm({...instanceForm,work_order_id:e.target.value})}><option value="">Any work order for vendor</option>{instanceData.workOrders.filter(x=>!instanceForm.vendor_id||String(x.vendor_id)===String(instanceForm.vendor_id)).map(x=><option key={x.id} value={x.id}>{x.order_number}</option>)}</SearchableSelect></div>
+        {user.is_admin && <div className="field span-full"><label>Employee *</label><SearchableSelect required className="input" value={instanceForm.assigned_user_id} onChange={e=>setInstanceForm({...instanceForm,assigned_user_id:e.target.value})} onSearchQuery={query=>searchInstanceOptions('users','/users',query,instanceForm.assigned_user_id,{user_type:'team'})}><option value="">Select employee</option>{instanceData.users.filter(x=>x.user_type!=='vendor').map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</SearchableSelect></div>}
+        <div className="field span-full"><label>Vendor *</label><SearchableSelect required className="input" value={instanceForm.vendor_id} onChange={e=>setInstanceForm({...instanceForm,vendor_id:e.target.value,work_order_id:''})} onSearchQuery={query=>searchInstanceOptions('vendors','/vendors',query,instanceForm.vendor_id)}><option value="">Select vendor</option>{instanceData.vendors.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</SearchableSelect></div>
+        <div className="field span-full"><label>Work order (optional)</label><SearchableSelect className="input" value={instanceForm.work_order_id} onChange={e=>setInstanceForm({...instanceForm,work_order_id:e.target.value})} onSearchQuery={query=>searchInstanceOptions('workOrders','/work-orders',query,instanceForm.work_order_id,instanceForm.vendor_id ? { vendor_id: instanceForm.vendor_id } : {})}><option value="">Any work order for vendor</option>{instanceData.workOrders.filter(x=>!instanceForm.vendor_id||String(x.vendor_id)===String(instanceForm.vendor_id)).map(x=><option key={x.id} value={x.id}>{x.order_number}</option>)}</SearchableSelect></div>
         <div className="field"><label>Debit head *</label><input required className="input" value={instanceForm.head} onChange={e=>setInstanceForm({...instanceForm,head:e.target.value})}/></div><div className="field"><label>Amount *</label><input required type="number" min="0.01" step="0.01" className="input" value={instanceForm.amount} onChange={e=>setInstanceForm({...instanceForm,amount:e.target.value})}/></div>
         <div className="field span-full"><label>Reason</label><input className="input" value={instanceForm.reason} onChange={e=>setInstanceForm({...instanceForm,reason:e.target.value})}/></div>{instanceMsg&&<div className="hint span-full">{instanceMsg}</div>}
       </form></Modal>}

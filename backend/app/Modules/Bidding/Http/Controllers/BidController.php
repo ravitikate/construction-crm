@@ -5,6 +5,7 @@ namespace App\Modules\Bidding\Http\Controllers;
 use App\Http\Controllers\Controller;
 use App\Modules\Bidding\Models\Bid;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 /**
  * Bidding module (scaffold). Enable it in config/modules.php to expose /api/bids.
@@ -13,11 +14,34 @@ class BidController extends Controller
 {
     public function index(Request $request)
     {
-        $q = Bid::query()->orderByDesc('id');
+        $bucket = $request->validate([
+            'bucket' => ['sometimes', Rule::in(['all', 'new', 'live', 'next', 'old'])],
+        ])['bucket'] ?? 'all';
+        $q = Bid::with(['project:id,name', 'vendor:id,name'])->orderByDesc('id');
         if ($request->filled('project_id')) $q->where('project_id', $request->project_id);
+        if ($bucket === 'new') $q->where('status', 'draft');
+        if ($bucket === 'live') $q->where('status', 'submitted');
+        if ($bucket === 'next') $q->where('due_date', '>', now()->toDateString())->whereNotIn('status', ['won', 'lost']);
+        if ($bucket === 'old') $q->whereIn('status', ['won', 'lost']);
 
         if ($this->shouldPaginate($request)) {
-            return response()->json($this->paginateQuery($request, $q));
+            $page = $this->paginateQuery($request, $q);
+            $counts = Bid::query()->selectRaw(
+                'COUNT(*) as total, '.
+                'SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) as submitted, '.
+                'SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) as won, '.
+                'SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) as lost',
+                ['submitted', 'won', 'lost']
+            )->first();
+
+            return response()->json(array_merge($page->toArray(), [
+                'counts' => [
+                    'total' => (int) $counts->total,
+                    'submitted' => (int) $counts->submitted,
+                    'won' => (int) $counts->won,
+                    'lost' => (int) $counts->lost,
+                ],
+            ]));
         }
 
         return response()->json($q->get());

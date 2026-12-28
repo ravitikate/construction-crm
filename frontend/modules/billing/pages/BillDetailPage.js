@@ -620,12 +620,48 @@ export default function BillDetailPage() {
           </div>
         </div>
       )}
-      {bill.status === 'abstract_approved' && !bill.tax_bill && (
-        <div className="card card-pad mb14 abstract-approved-notice">
+      {bill.status === 'abstract_approved' && (!bill.tax_bill || bill.tax_bill.status === 'returned_to_vendor') && (
+        <div
+          className={`card card-pad mb14 ${bill.tax_bill?.status === 'returned_to_vendor' ? '' : 'abstract-approved-notice'}`}
+          style={bill.tax_bill?.status === 'returned_to_vendor'
+            ? { borderLeft: '4px solid var(--red)', background: 'var(--red-soft)' }
+            : undefined}
+        >
           <div className="flex-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-            <div><b>Abstract approved ✓</b> <span className="muted">The vendor can now submit the tax invoice to create a separate Bill for its approval sequence.</span></div>
+            <div>
+              {bill.tax_bill?.status === 'returned_to_vendor' ? (
+                <>
+                  <b style={{ color: 'var(--red)' }}>Returned to Vendor — correction needed</b>{' '}
+                  <span className="muted">Update your tax invoice details/documents and resubmit to restart approvals from Level 1.</span>
+                </>
+              ) : (
+                <>
+                  <b>Abstract approved ✓</b>{' '}
+                  <span className="muted">The vendor can now submit the tax invoice to create a separate Bill for its approval sequence.</span>
+                </>
+              )}
+            </div>
             <div className="flex">
-              {can.invoice && <button type="button" className="btn sm primary" aria-label="Submit tax invoice" title="Submit tax invoice" onClick={() => { setInvoiceDocuments([]); setShowInv(true); }}><IcSend /> Submit Tax Invoice</button>}
+              {can.invoice && (
+                <button
+                  type="button"
+                  className="btn sm primary"
+                  aria-label={bill.tax_bill?.status === 'returned_to_vendor' ? 'Resubmit tax invoice' : 'Submit tax invoice'}
+                  title={bill.tax_bill?.status === 'returned_to_vendor' ? 'Resubmit tax invoice' : 'Submit tax invoice'}
+                  onClick={() => {
+                    setInvoiceDocuments([]);
+                    if (bill.tax_bill?.status === 'returned_to_vendor') {
+                      setInv({
+                        invoice_number: bill.tax_bill.invoice_number || '',
+                        invoice_date: bill.tax_bill.invoice_date ? String(bill.tax_bill.invoice_date).slice(0, 10) : new Date().toISOString().slice(0, 10),
+                      });
+                    }
+                    setShowInv(true);
+                  }}
+                >
+                  <IcSend /> {bill.tax_bill?.status === 'returned_to_vendor' ? 'Resubmit Tax Invoice' : 'Submit Tax Invoice'}
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -916,28 +952,33 @@ export default function BillDetailPage() {
             </div>
           </div>
 
-          <div className="chat-thread">
+          <div className="chat-thread" style={{ maxHeight: 420, overflowY: 'auto', padding: '14px 16px', gap: 10 }}>
             {(showAllMessages ? bill.messages || [] : (bill.messages || []).slice(0, 5)).map((m) => {
               const mine = Number(m.sender_id) === Number(user?.id);
               const isObs = (m.kind || 'message') === 'observation';
               const initials = String(m.sender || '?').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+              const youInitials = String(user?.name || 'Y').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
               if (isObs) {
                 return (
-                  <div key={m.id} className="chat-obs">
-                    <div className="chat-obs-head">
-                      <span className="pill red" style={{ fontSize: 10 }}>OBSERVATION</span>
-                      <b>{m.sender}</b>
-                      <span className="pill gray" style={{ fontSize: 9.5, textTransform: 'capitalize' }}>{m.sender_type}</span>
-                      <span className="chat-time">{fmtDateTime(m.created_at)}</span>
+                  <div key={m.id} className={`chat-row${mine ? ' mine' : ''}`} style={{ alignItems: 'flex-end', gap: 8 }}>
+                    {!mine && <span className="chat-avatar" style={{ background: 'color-mix(in srgb, var(--red) 18%, var(--card))', color: 'var(--red)' }}>{initials}</span>}
+                    <div className="chat-obs" style={{ width: '50%', minWidth: 260, maxWidth: '100%', margin: 0, padding: '10px 14px', borderLeft: '3px solid var(--red)', boxSizing: 'border-box' }}>
+                      <div className="chat-obs-head">
+                        <span className="pill red" style={{ fontSize: 10 }}>OBSERVATION</span>
+                        <b>{mine ? 'You' : m.sender}</b>
+                        {!mine && <span className="pill gray" style={{ fontSize: 9.5, textTransform: 'capitalize' }}>{m.sender_type}</span>}
+                        <span className="chat-time">{fmtDateTime(m.created_at)}</span>
+                      </div>
+                      <div className="chat-obs-body" style={{ marginTop: 4 }}>{m.body}</div>
                     </div>
-                    <div className="chat-obs-body">{m.body}</div>
+                    {mine && <span className="chat-avatar" style={{ background: 'color-mix(in srgb, var(--red) 18%, var(--card))', color: 'var(--red)' }}>{youInitials}</span>}
                   </div>
                 );
               }
               return (
-                <div key={m.id} className={`chat-row${mine ? ' mine' : ''}`}>
+                <div key={m.id} className={`chat-row${mine ? ' mine' : ''}`} style={{ alignItems: 'flex-end', gap: 8 }}>
                   {!mine && <span className="chat-avatar">{initials}</span>}
-                  <div className={`chat-bubble${mine ? ' mine' : ''}`}>
+                  <div className={`chat-bubble${mine ? ' mine' : ''}`} style={{ width: '50%', minWidth: 260, maxWidth: '100%', boxSizing: 'border-box' }}>
                     <div className="chat-bubble-meta">
                       <b>{mine ? 'You' : m.sender}</b>
                       {!mine && <span className="pill gray" style={{ fontSize: 9.5, textTransform: 'capitalize' }}>{m.sender_type}</span>}
@@ -945,6 +986,7 @@ export default function BillDetailPage() {
                     </div>
                     <div className="chat-bubble-body">{m.body}</div>
                   </div>
+                  {mine && <span className="chat-avatar" style={{ background: 'color-mix(in srgb, var(--primary) 18%, var(--card))', color: 'var(--primary)' }}>{youInitials}</span>}
                 </div>
               );
             })}
@@ -965,21 +1007,72 @@ export default function BillDetailPage() {
         </div>
       )}
 
-      {tab === 'timeline' && (
-        <div className="card card-pad">
-          <h3 className="card-title">Activity timeline</h3>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
-            {bill.events?.map((e, i) => (
-              <div key={e.id} style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-start', padding: '10px 0', borderBottom: i < bill.events.length - 1 ? '1px dashed var(--border)' : 'none' }}>
-                <span className="pill blue" style={{ height: 'fit-content', textTransform: 'capitalize' }}>{e.action.replace(/_/g, ' ')}</span>
-                <div style={{ flex: 1 }}>{e.description}</div>
-                <div className="muted" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{fmtDateTime(e.created_at)}</div>
-              </div>
-            ))}
-            {(!bill.events || bill.events.length === 0) && <div className="empty">No activity yet</div>}
+      {tab === 'timeline' && (() => {
+        const billEvents = (bill.events || []).map((e) => ({
+          key: `ev-${e.id}`,
+          action: String(e.action || ''),
+          description: e.description || '',
+          created_at: e.created_at,
+        }));
+        const taxBillChatEvents = (taxBill?.messages || []).map((m) => ({
+          key: `tb-msg-${m.id}`,
+          action: (m.kind || 'message') === 'observation' ? 'bill_observation' : 'bill_message',
+          description: `[Bill] ${m.sender || 'Member'}: ${m.body || ''}`,
+          created_at: m.created_at,
+        }));
+        const merged = [...billEvents, ...taxBillChatEvents].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+
+        const timelineMeta = (action) => {
+          const a = action.toLowerCase();
+          if (a.includes('reject') || a.includes('returned_to_vendor') || a.includes('returned')) {
+            return { pill: 'red', border: '3px solid var(--red)', bg: 'color-mix(in srgb, var(--red) 8%, transparent)' };
+          }
+          if (a.includes('approv') || a.includes('validat') || a.includes('paid')) {
+            return { pill: 'green', border: '3px solid var(--green)', bg: 'color-mix(in srgb, var(--green) 8%, transparent)' };
+          }
+          if (a.includes('observation')) {
+            return { pill: 'amber', border: '3px solid var(--amber)', bg: 'color-mix(in srgb, var(--amber) 6%, transparent)' };
+          }
+          if (a.includes('message')) {
+            return { pill: 'gray', border: '3px solid transparent', bg: 'transparent' };
+          }
+          return { pill: 'blue', border: '3px solid var(--primary)', bg: 'transparent' };
+        };
+
+        return (
+          <div className="card card-pad">
+            <h3 className="card-title" style={{ marginBottom: 10 }}>Activity timeline</h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {merged.map((e) => {
+                const st = timelineMeta(e.action);
+                return (
+                  <div
+                    key={e.key}
+                    style={{
+                      display: 'flex',
+                      gap: 10,
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      padding: '9px 12px',
+                      borderRadius: 8,
+                      borderLeft: st.border,
+                      background: st.bg,
+                      borderBottom: '1px dashed var(--border)',
+                    }}
+                  >
+                    <span className={`pill ${st.pill}`} style={{ height: 'fit-content', textTransform: 'capitalize', flexShrink: 0 }}>
+                      {e.action.replace(/_/g, ' ')}
+                    </span>
+                    <div style={{ flex: 1, minWidth: 180 }}>{e.description}</div>
+                    <div className="muted" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{fmtDateTime(e.created_at)}</div>
+                  </div>
+                );
+              })}
+              {merged.length === 0 && <div className="empty">No activity yet</div>}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ── Debit Details popup — compact, grouped layout with read-only lock after payment ── */}
       {showDebit && (() => {

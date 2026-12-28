@@ -7,6 +7,7 @@ import AppShell from '@/components/AppShell';
 import MasterList from '@/components/MasterList';
 import Modal from '@/components/Modal';
 import SearchableSelect from '@/components/SearchableSelect';
+import PaginationControls from '@/components/PaginationControls';
 import { useExpandableRows, RowToggle } from '@/components/DataTableControls';
 import { apiGet, apiPost, apiPut, apiDelete } from '@/lib/api';
 import { useToast, errMsg } from '@/components/Toast';
@@ -73,22 +74,37 @@ function BuildingTypeHeads() {
   const budgetHeads = options.budget_head || [];
   const [map, setMap] = useState({});
   const [towers, setTowers] = useState([]);
+  const [towerMeta, setTowerMeta] = useState(null);
+  const [towerPage, setTowerPage] = useState(1);
+  const [towerSearch, setTowerSearch] = useState('');
   const [selectedId, setSelectedId] = useState('');
   const [checked, setChecked] = useState([]);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [data, subRes] = await Promise.all([
-        apiGet('/settings/building-type-heads'),
-        apiGet('/subprojects'),
-      ]);
+      const data = await apiGet('/settings/building-type-heads');
       setMap(data || {});
-      setTowers(Array.isArray(subRes) ? subRes : (subRes?.data || []));
     } catch (e) { toast(errMsg(e), 'err'); }
   }, [toast]);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    if (!selectedId) { setTowers([]); setTowerMeta(null); return; }
+    const params = new URLSearchParams({
+      page: String(towerPage),
+      per_page: '50',
+      building_type_id: selectedId,
+    });
+    if (towerSearch) params.set('search', towerSearch);
+    apiGet(`/subprojects?${params}`)
+      .then((result) => {
+        setTowers(result.data || []);
+        setTowerMeta(result);
+      })
+      .catch((e) => toast(errMsg(e), 'err'));
+  }, [selectedId, towerPage, towerSearch, toast]);
 
   useEffect(() => {
     if (!selectedId && buildingTypes.length) {
@@ -144,7 +160,7 @@ function BuildingTypeHeads() {
   const headLabel = (id) => budgetHeads.find((h) => Number(h.id) === Number(id))?.label || `Head #${id}`;
   const selectedBtName = buildingTypes.find((bt) => String(bt.id) === String(selectedId))?.label || 'this building type';
   const savedChecked = (map[selectedId] || map[Number(selectedId)] || []).map(Number);
-  const matchingTowers = towers.filter((t) => String(t.project?.building_type_id || t.building_type_id || '') === String(selectedId));
+  const matchingTowers = towers;
   const hasUnsaved = savedChecked.length !== checked.length || savedChecked.some((id) => !checked.includes(id));
 
   return (
@@ -152,7 +168,7 @@ function BuildingTypeHeads() {
       <div className="flex-between mb14" style={{ flexWrap: 'wrap', gap: 12 }}>
         <div className="field" style={{ minWidth: 260, flex: '0 1 320px' }}>
           <label>Building type</label>
-          <SearchableSelect className="input" aria-label="Building type" value={selectedId} onChange={(e) => setSelectedId(e.target.value)}>
+          <SearchableSelect className="input" aria-label="Building type" value={selectedId} onChange={(e) => { setSelectedId(e.target.value); setTowerPage(1); }}>
             {buildingTypes.map((bt) => <option key={bt.id} value={bt.id}>{bt.label}</option>)}
           </SearchableSelect>
         </div>
@@ -176,13 +192,20 @@ function BuildingTypeHeads() {
         </div>
       )}
 
-      {matchingTowers.length > 0 && (
+      {selectedId && (
         <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
           <div className="flex-between mb8" style={{ flexWrap: 'wrap', gap: 8 }}>
-            <strong style={{ fontSize: 13.5 }}>Towers using {selectedBtName} ({matchingTowers.length})</strong>
+            <strong style={{ fontSize: 13.5 }}>Towers using {selectedBtName}</strong>
             {hasUnsaved && <span className="hint" style={{ color: 'var(--amber)' }}>Save mapping above before syncing towers.</span>}
           </div>
-          <div style={{ display: 'grid', gap: 8 }}>
+          <input
+            className="input"
+            style={{ width: 240, marginBottom: 10 }}
+            placeholder="Search towers…"
+            value={towerSearch}
+            onChange={(event) => { setTowerSearch(event.target.value); setTowerPage(1); }}
+          />
+          {matchingTowers.length > 0 ? <div style={{ display: 'grid', gap: 8 }}>
             {matchingTowers.map((t) => {
               const tIds = (t.budget_head_ids || []).map(Number).filter(Boolean);
               const extraOnTower = tIds.filter((id) => !savedChecked.includes(id));
@@ -211,7 +234,8 @@ function BuildingTypeHeads() {
                 </div>
               );
             })}
-          </div>
+          </div> : <div className="empty">No towers match this building type and search.</div>}
+          <PaginationControls meta={towerMeta} itemCount={matchingTowers.length} onPageChange={setTowerPage} />
         </div>
       )}
     </div>

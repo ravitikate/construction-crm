@@ -17,10 +17,41 @@ use Illuminate\Validation\ValidationException;
  */
 class SettingController extends Controller
 {
-    /** GET /settings/options → all lists grouped (used by every dropdown) */
-    public function options()
+    /** GET /settings/topsheet — per-company Top Sheet watermark & logo settings */
+    public function topsheetSettings()
     {
-        $all = MasterOption::where('is_active', true)->orderBy('sort_order')->orderBy('label')->get();
+        return response()->json(\App\Modules\Settings\Services\SettingsStore::topsheet());
+    }
+
+    /** PUT /settings/topsheet — save per-company Top Sheet watermark & logo settings */
+    public function updateTopsheetSettings(Request $request)
+    {
+        $data = $request->validate([
+            'show_watermark' => 'required|boolean',
+            'watermark_style' => 'required|in:both,logo,text',
+            'watermark_text' => 'nullable|string|max:120',
+            'watermark_opacity' => 'required|numeric|min:0.02|max:0.35',
+            'show_logo' => 'required|boolean',
+            'logo_position' => 'required|in:top-left,top-center,top-right,bottom-left,bottom-right',
+            'footer_note' => 'nullable|string|max:240',
+        ]);
+        \App\Modules\Settings\Services\SettingsStore::put('topsheet', 'config', $data);
+        return response()->json(\App\Modules\Settings\Services\SettingsStore::topsheet());
+    }
+
+    /** GET /settings/options → all lists grouped (used by every dropdown) */
+    public function options(Request $request)
+    {
+        $user = $request->user();
+        $query = MasterOption::where('is_active', true)->orderBy('sort_order')->orderBy('label');
+        if ($user && $user->isSuperAdmin() && $request->filled('tenant_id')) {
+            $query = MasterOption::withoutGlobalScope(\App\Models\Scopes\TenantScope::class)
+                ->where('tenant_id', (int) $request->tenant_id)
+                ->where('is_active', true)
+                ->orderBy('sort_order')
+                ->orderBy('label');
+        }
+        $all = $query->get();
 
         $grouped = [];
         foreach (MasterOption::TYPES as $type) {

@@ -18,6 +18,10 @@ class UserController extends Controller
         if ($authUser) {
             $q->where('tenant_id', $authUser->tenant_id ?? 1);
         }
+        if ($request->filled('ids')) {
+            $ids = array_filter(explode(',', (string) $request->query('ids')), fn ($id) => ctype_digit($id));
+            $q->whereIn('id', $ids);
+        }
         if ($request->filled('search')) {
             $s = $request->search;
             $q->where(fn ($w) => $w->where('name', 'like', "%{$s}%")->orWhere('email', 'like', "%{$s}%")->orWhere('username', 'like', "%{$s}%"));
@@ -55,11 +59,18 @@ class UserController extends Controller
             'department_id' => 'nullable|exists:departments,id',
             'designation_id' => 'nullable|exists:designations,id',
             'can_instance_debit' => 'nullable|boolean',
+            'signature' => 'nullable|image|mimes:png,jpg,jpeg,webp|max:2048',
         ]);
+
+        $signaturePath = $request->hasFile('signature')
+            ? $request->file('signature')->store('signatures', 'public')
+            : null;
+        unset($data['signature']);
 
         $authUser = $request->user();
         $user = User::create([
             ...$data,
+            'signature_path' => $signaturePath,
             'tenant_id' => ($authUser && ! $authUser->isSuperAdmin()) ? $authUser->tenant_id : ($data['tenant_id'] ?? ($authUser?->tenant_id ?? 1)),
             'password' => Hash::make($data['password']),
             'user_type' => $data['user_type'] ?? 'employee',
@@ -83,7 +94,13 @@ class UserController extends Controller
             'can_instance_debit' => 'nullable|boolean',
             'department_id' => 'nullable|exists:departments,id',
             'designation_id' => 'nullable|exists:designations,id',
+            'signature' => 'nullable|image|mimes:png,jpg,jpeg,webp|max:2048',
         ]);
+
+        if ($request->hasFile('signature')) {
+            $data['signature_path'] = $request->file('signature')->store('signatures', 'public');
+        }
+        unset($data['signature']);
 
         if (empty($data['password'])) {
             unset($data['password']);
@@ -131,6 +148,7 @@ class UserController extends Controller
             'username' => $u->username,
             'email' => $u->email,
             'phone' => $u->phone,
+            'signature_url' => $u->signature_url,
             'user_type' => $u->user_type,
             'is_active' => $u->is_active,
             'can_instance_debit' => (bool) $u->can_instance_debit,

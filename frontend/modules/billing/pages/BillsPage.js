@@ -91,9 +91,12 @@ export default function BillsPage({ embedded = false, defaultProjectId = '', def
   const [taxBills, setTaxBills] = useState([]);
   const [abstractMeta, setAbstractMeta] = useState(null);
   const [taxMeta, setTaxMeta] = useState(null);
+  const [absCounts, setAbsCounts] = useState({ pending: 0, approved: 0, rejected: 0 });
+  const [taxCounts, setTaxCounts] = useState({ pending: 0, approved: 0, rejected: 0 });
   const [page, setPage] = useState(1);
   const [view, setView] = useState(defaultView);
   const [status, setStatus] = useState('');
+  const [bucket, setBucket] = useState('pending'); // 'pending' | 'approved' | 'rejected'
   const [search, setSearch] = useState('');
   const [readChats, setReadChats] = useState({});
   const [rejectingBill, setRejectingBill] = useState(null);
@@ -102,6 +105,7 @@ export default function BillsPage({ embedded = false, defaultProjectId = '', def
   const [taxRejectReason, setTaxRejectReason] = useState('');
   const [actingBillId, setActingBillId] = useState(null);
   const actingRef = useRef(false);
+  const autoSwitchedRef = useRef(false);
   const isVendor = user?.user_type === 'vendor';
 
   const load = useCallback(async () => {
@@ -109,21 +113,43 @@ export default function BillsPage({ embedded = false, defaultProjectId = '', def
       const qs = new URLSearchParams({ page: String(page) });
       if (defaultProjectId) qs.set('project_id', String(defaultProjectId));
       if (defaultSubprojectId) qs.set('subproject_id', String(defaultSubprojectId));
-      if (status) qs.set('status', status);
       if (search) qs.set('search', search);
-      const [a, t] = await Promise.all([apiGet(`/bills?${qs}`), apiGet(`/tax-bills?${qs}`)]);
-      setBills(a.data || []);
-      setTaxBills(t.data || []);
-      setAbstractMeta(a);
-      setTaxMeta(t);
+
+      const effectiveStatus = status || (view === 'abstract'
+        ? (bucket === 'pending' ? 'draft,in_approval' : bucket === 'approved' ? 'abstract_approved,approved' : 'rejected')
+        : (bucket === 'pending' ? 'in_approval' : bucket === 'approved' ? 'approved' : 'returned_to_vendor,rejected'));
+      qs.set('status', effectiveStatus);
+
+      // Fetch ONLY the active view + status bucket from the server to reduce load time & payload.
+      if (view === 'abstract') {
+        const a = await apiGet(`/bills?${qs}`);
+        setBills(a.data || []);
+        setAbstractMeta(a);
+        if (a.counts) setAbsCounts(a.counts);
+        // On initial load, if Abstract Pending is 0, automatically switch to Bill Pending.
+        if (!autoSwitchedRef.current && bucket === 'pending' && !status && !search && (a.counts?.pending ?? (a.data || []).length) === 0) {
+          autoSwitchedRef.current = true;
+          setView('bill');
+          return;
+        }
+        autoSwitchedRef.current = true;
+      } else {
+        autoSwitchedRef.current = true;
+        const t = await apiGet(`/tax-bills?${qs}`);
+        setTaxBills(t.data || []);
+        setTaxMeta(t);
+        if (t.counts) setTaxCounts(t.counts);
+      }
     } catch (e) { toast(errMsg(e), 'err'); }
-  }, [page, search, status, defaultProjectId, defaultSubprojectId, toast]);
+  }, [page, search, status, view, bucket, defaultProjectId, defaultSubprojectId, toast]);
 
   useEffect(() => { load(); }, [load]);
-  const filtered = bills;
+  const visibleBills = bills;
+  const visibleTaxBills = taxBills;
+  const filtered = visibleBills;
   const totals = filtered.reduce((a, b) => ({
-    net: a.net + (b.status === 'approved' ? b.net_payable : 0),
-    pend: a.pend + (b.status !== 'approved' && b.status !== 'rejected' ? b.net_payable : 0),
+    net: a.net + (b.status === 'approved' || b.status === 'abstract_approved' ? b.net_payable : 0),
+    pend: a.pend + (b.status !== 'approved' && b.status !== 'abstract_approved' && b.status !== 'rejected' ? b.net_payable : 0),
   }), { net: 0, pend: 0 });
 
   const openChat = (bill) => {
@@ -189,12 +215,29 @@ export default function BillsPage({ embedded = false, defaultProjectId = '', def
         </div>
       </div>
 
-      <div className="seg" style={{marginBottom:14}}>
-        <button type="button" className={view==='abstract'?'on':''} onClick={()=>{setView('abstract');setPage(1);}}>Abstract ({bills.length} shown)</button>
-        <button type="button" className={view==='bill'?'on':''} onClick={()=>{setView('bill');setPage(1);}}>Bill ({taxBills.length} shown)</button>
+      <div className="flex-between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
+        <div className="seg">
+          <button type="button" className={view === 'abstract' ? 'on' : ''} onClick={() => { setView('abstract'); setStatus(''); setPage(1); }}>
+            Abstract
+          </button>
+          <button type="button" className={view === 'bill' ? 'on' : ''} onClick={() => { setView('bill'); setStatus(''); setPage(1); }}>
+            Bill
+          </button>
+        </div>
+        <div className="seg">
+          <button type="button" className={bucket === 'pending' ? 'on' : ''} onClick={() => { setBucket('pending'); setStatus(''); setPage(1); }}>
+            Pending ({view === 'abstract' ? absCounts.pending : taxCounts.pending})
+          </button>
+          <button type="button" className={bucket === 'approved' ? 'on' : ''} onClick={() => { setBucket('approved'); setStatus(''); setPage(1); }}>
+            Approved ({view === 'abstract' ? absCounts.approved : taxCounts.approved})
+          </button>
+          <button type="button" className={bucket === 'rejected' ? 'on' : ''} onClick={() => { setBucket('rejected'); setStatus(''); setPage(1); }}>
+            {view === 'bill' ? 'Returned / Rejected' : 'Rejected'} ({view === 'abstract' ? absCounts.rejected : taxCounts.rejected})
+          </button>
+        </div>
       </div>
       {view === 'bill' ? <div className="card"><div className="table-wrap"><table className="tbl responsive-tbl"><thead><tr><th>Bill / Invoice</th><th className="col-extra">Project / Vendor</th><th className="col-extra" style={{ whiteSpace: 'nowrap' }}>Date</th><th className="num" style={{ whiteSpace: 'nowrap' }}>Amount</th><th className="col-extra">Approval Status</th><th className="col-extra" style={{ width: 92 }}>Actions</th></tr></thead><tbody>
-        {taxBills.map((b) => {
+        {visibleTaxBills.map((b) => {
           const open = taxExp.isOpen(b.id);
           const billHref = b.abstract_bill_id ? `/bills/${b.abstract_bill_id}` : `/tax-bills/${b.id}`;
           const actions = (
@@ -299,8 +342,8 @@ export default function BillsPage({ embedded = false, defaultProjectId = '', def
             </Fragment>
           );
         })}
-        {!taxBills.length&&<tr><td colSpan={6}><div className="empty">No tax Bills submitted yet. Approved Abstracts appear here after the vendor submits a tax invoice.</div></td></tr>}
-      </tbody></table></div><PaginationControls meta={taxMeta} itemCount={taxBills.length} onPageChange={setPage} /></div> : <>
+        {!visibleTaxBills.length && <tr><td colSpan={6}><div className="empty">{bucket === 'all' ? 'No tax Bills submitted yet. Approved Abstracts appear here after the vendor submits a tax invoice.' : `No ${bucket} tax Bills found.`}</div></td></tr>}
+      </tbody></table></div><PaginationControls meta={taxMeta} itemCount={visibleTaxBills.length} onPageChange={setPage} /></div> : <>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, marginBottom: 14 }}>
         <div className="card" style={{ padding: '10px 12px', minWidth: 0 }}>
           <div className="muted" style={{ fontSize: 10.5, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.03em' }}>Shown</div>

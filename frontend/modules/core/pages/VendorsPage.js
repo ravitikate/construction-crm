@@ -1,9 +1,10 @@
 'use client';
 import SearchableSelect from '@/components/SearchableSelect';
 
-import { useEffect, useState, useCallback } from 'react';
+import { Fragment, useEffect, useState, useCallback } from 'react';
 import AppShell from '@/components/AppShell';
 import PaginationControls from '@/components/PaginationControls';
+import { RowToggle, useExpandableRows } from '@/components/DataTableControls';
 import Modal from '@/components/Modal';
 import { apiGet, apiPost, apiPut, apiDelete } from '@/lib/api';
 import { useAuth, hasPerm } from '@/lib/auth';
@@ -20,6 +21,7 @@ export default function VendorsPage() {
   const [modal, setModal] = useState(null);
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState('');
+  const expand = useExpandableRows();
 
   const can = (a) => hasPerm(user, 'vendors', a);
 
@@ -76,23 +78,63 @@ export default function VendorsPage() {
 
       <div className="card">
         <div className="table-wrap">
-          <table className="tbl">
-            <thead><tr><th>Name</th><th>Contact Person</th><th>Category</th><th>Username</th><th>Email</th><th>Phone</th><th>GSTIN</th><th className="num">Work Orders</th><th style={{ width: 130 }}></th></tr></thead>
+          <table className="tbl responsive-tbl">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th className="col-extra">Contact Person</th>
+                <th className="col-extra">Category</th>
+                <th className="col-extra">Username</th>
+                <th className="col-extra">Email</th>
+                <th className="col-extra">Phone</th>
+                <th className="col-extra">GSTIN</th>
+                <th className="num col-extra">Work Orders</th>
+                <th style={{ width: 96, textAlign: 'right' }}>Actions</th>
+              </tr>
+            </thead>
             <tbody>
               {rows.map((r) => {
                 const loginUser = r.users?.[0];
+                const open = expand.isOpen(r.id);
                 return (
-                <tr key={r.id}>
-                  <td className="strong">{r.name}</td><td>{r.contact_person || '—'}</td>
-                  <td><span className="pill gray" style={{ textTransform: 'capitalize' }}>{r.category}</span></td>
-                  <td className="mono">{loginUser?.username || '—'}</td>
-                  <td>{r.email || '—'}</td><td>{r.phone || '—'}</td><td className="mono">{r.gstin || '—'}</td>
-                  <td className="num">{r.work_orders_count ?? 0}</td>
-                  <td><div className="flex" style={{ gap: 5 }}>
-                    {can('edit') && <button className="btn xs icon-action" aria-label="Edit vendor" title="Edit vendor" onClick={() => setModal({ ...r, username: loginUser?.username || '', password: '', hasLogin: !!loginUser })}><IcEdit /></button>}
-                    {can('delete') && <button className="btn xs danger icon-action" aria-label="Delete vendor" title="Delete vendor" onClick={() => del(r)}><IcTrash /></button>}
-                  </div></td>
-                </tr>
+                  <Fragment key={r.id}>
+                    <tr className={open ? 'row-expanded' : undefined}>
+                      <td className="strong">
+                        <div className="row-lead">
+                          <RowToggle open={open} onClick={() => expand.toggle(r.id)} label={r.name} />
+                          <span>{r.name}</span>
+                        </div>
+                      </td>
+                      <td className="col-extra">{r.contact_person || '—'}</td>
+                      <td className="col-extra"><span className="pill gray" style={{ textTransform: 'capitalize' }}>{r.category}</span></td>
+                      <td className="col-extra mono">{loginUser?.username || '—'}</td>
+                      <td className="col-extra">{r.email || '—'}</td>
+                      <td className="col-extra">{r.phone || '—'}</td>
+                      <td className="col-extra mono">{r.gstin || '—'}</td>
+                      <td className="num col-extra">{r.work_orders_count ?? 0}</td>
+                      <td style={{ textAlign: 'right' }}>
+                        <div className="flex" style={{ gap: 5, justifyContent: 'flex-end' }}>
+                          {can('edit') && <button className="btn xs icon-action" aria-label="Edit vendor" title="Edit vendor" onClick={() => setModal({ ...r, username: loginUser?.username || '', password: '', hasLogin: !!loginUser })}><IcEdit /></button>}
+                          {can('delete') && <button className="btn xs danger icon-action" aria-label="Delete vendor" title="Delete vendor" onClick={() => del(r)}><IcTrash /></button>}
+                        </div>
+                      </td>
+                    </tr>
+                    {open && (
+                      <tr className="row-detail">
+                        <td colSpan={9}>
+                          <div className="row-detail-grid">
+                            <div className="row-detail-item"><span>Contact Person</span><b>{r.contact_person || '—'}</b></div>
+                            <div className="row-detail-item"><span>Category</span><b style={{ textTransform: 'capitalize' }}>{r.category || '—'}</b></div>
+                            <div className="row-detail-item"><span>Username</span><b className="mono">{loginUser?.username || '—'}</b></div>
+                            <div className="row-detail-item"><span>Email</span><b>{r.email || '—'}</b></div>
+                            <div className="row-detail-item"><span>Phone</span><b>{r.phone || '—'}</b></div>
+                            <div className="row-detail-item"><span>GSTIN</span><b className="mono">{r.gstin || '—'}</b></div>
+                            <div className="row-detail-item"><span>Work Orders</span><b>{r.work_orders_count ?? 0}</b></div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 );
               })}
               {rows.length === 0 && <tr><td colSpan={9}><div className="empty"><div className="big">🚚</div>No vendors yet</div></td></tr>}

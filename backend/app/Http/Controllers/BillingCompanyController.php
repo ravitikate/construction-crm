@@ -52,6 +52,7 @@ class BillingCompanyController extends Controller
                 'password' => Hash::make($data['password']),
                 'user_type' => 'billing_company',
                 'billing_company_id' => $company->id,
+                'tenant_id' => $company->tenant_id,
                 'client_id' => $data['client_id'] ?? null,
             ]);
         }
@@ -103,6 +104,7 @@ class BillingCompanyController extends Controller
                 'password' => Hash::make($data['password']),
                 'user_type' => 'billing_company',
                 'billing_company_id' => $billingCompany->id,
+                'tenant_id' => $billingCompany->tenant_id,
                 'client_id' => $data['client_id'] ?? null,
             ]);
         } elseif ($hasUsername || $hasPassword) {

@@ -52,6 +52,7 @@ class ClientController extends Controller
                 'password' => Hash::make($data['password']),
                 'user_type' => 'client',
                 'client_id' => $client->id,
+                'tenant_id' => $client->tenant_id,
             ]);
             $client->setRelation('loginUser', $user);
         }
@@ -103,6 +104,7 @@ class ClientController extends Controller
                 'password' => Hash::make($data['password']),
                 'user_type' => 'client',
                 'client_id' => $client->id,
+                'tenant_id' => $client->tenant_id,
             ]);
         } elseif ($hasUsername || $hasPassword) {
             return response()->json(['message' => 'Enter both username and password to create a login account.'], 422);

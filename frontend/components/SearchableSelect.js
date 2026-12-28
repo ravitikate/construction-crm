@@ -45,6 +45,7 @@ export default function SearchableSelect({
   id,
   title,
   placeholder = 'Select…',
+  onSearchQuery,
   ...ariaProps
 }) {
   const options = useMemo(() => readOptions(children), [children]);
@@ -217,7 +218,10 @@ export default function SearchableSelect({
             value={query}
             placeholder="Type to search…"
             aria-label="Search options"
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              onSearchQuery?.(event.target.value);
+            }}
           />
           <div className="searchable-select-options">
             {filteredOptions.map((option) => (

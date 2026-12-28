@@ -9,7 +9,7 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('budget_items', function (Blueprint $table) {
-            $table->decimal('tds_percent', 5, 2)->nullable()->after('rate');
+            $table->decimal('tds_percent', 5, 2)->nullable()->after('amount');
         });
     }
 

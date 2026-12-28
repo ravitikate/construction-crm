@@ -6,8 +6,9 @@ import AppShell from '@/components/AppShell';
 import Modal from '@/components/Modal';
 import EntityDetailsLink from '@/components/EntityDetailsLink';
 import { useExpandableRows, RowToggle } from '@/components/DataTableControls';
-import { IcDownload, IcEye } from '@/components/Icons';
-import { apiGet, apiPost, apiPostForm } from '@/lib/api';
+import { IcCheckCircle, IcDownload, IcEdit, IcEye, IcX } from '@/components/Icons';
+import { apiGet, apiPatch, apiPost, apiPostForm } from '@/lib/api';
+import { confirmAction } from '@/lib/sweet-alert';
 import { hasPerm, useAuth } from '@/lib/auth';
 import { useToast, errMsg } from '@/components/Toast';
 import { inr, fmtDate, statusLabel } from '@/lib/format';
@@ -27,13 +28,17 @@ export default function WorkOrderDetailPage() {
   const boqExp = useExpandableRows();
   const wbsExp = useExpandableRows();
   const absExp = useExpandableRows();
+  const closeExp = useExpandableRows();
   const [wo, setWo] = useState(null);
   const [qtys, setQtys] = useState({});
   const [documents, setDocuments] = useState([]);
   const [busy, setBusy] = useState(false);
   const [closing, setClosing] = useState(false);
+  const [acting, setActing] = useState(false);
   const [closeModal, setCloseModal] = useState(false);
   const [closeQuantities, setCloseQuantities] = useState({});
+  const [closeSearch, setCloseSearch] = useState('');
+  const [closeFilter, setCloseFilter] = useState('all'); // 'all' | 'releasing'
   const isVendor = user?.user_type === 'vendor';
 
   const load = useCallback(async () => {
@@ -84,7 +89,26 @@ export default function WorkOrderDetailPage() {
 
   const openCloseModal = () => {
     setCloseQuantities(Object.fromEntries(wo.items.map((item) => [item.id, String(item.approved_qty || 0)])));
+    setCloseSearch('');
+    setCloseFilter('all');
     setCloseModal(true);
+  };
+
+  const setFinalQtyValue = (item, raw) => {
+    setCloseQuantities((current) => ({ ...current, [item.id]: raw }));
+  };
+
+  const setReleaseQtyValue = (item, raw) => {
+    if (raw === '') {
+      setCloseQuantities((current) => ({ ...current, [item.id]: '' }));
+      return;
+    }
+    const rel = Number(raw);
+    if (!Number.isFinite(rel)) return;
+    const maxRelease = Math.max(0, Number(item.quantity) - Number(item.approved_qty));
+    const clampedRel = Math.min(Math.max(0, rel), maxRelease);
+    const finalVal = Math.max(Number(item.approved_qty), Math.round((Number(item.quantity) - clampedRel) * 1000) / 1000);
+    setCloseQuantities((current) => ({ ...current, [item.id]: String(finalVal) }));
   };
 
   const closeWorkOrder = async () => {
@@ -122,25 +146,61 @@ export default function WorkOrderDetailPage() {
     } catch (e) { toast(errMsg(e), 'err'); setBusy(false); }
   };
 
+  const changeStatus = async (nextStatus) => {
+    const label = nextStatus === 'validated' ? 'Approve / Validate' : 'Reject';
+    if (!(await confirmAction(`${label} work order ${wo.order_number}?`, { confirmText: label, danger: nextStatus === 'rejected' }))) return;
+    setActing(true);
+    try {
+      await apiPatch(`/work-orders/${wo.id}/status`, { status: nextStatus });
+      toast(nextStatus === 'validated' ? 'Work order approved' : 'Work order rejected');
+      await load();
+    } catch (e) {
+      toast(errMsg(e), 'err');
+    } finally {
+      setActing(false);
+    }
+  };
+
   const body = (
-    <div className="work-order-document">
+    <div className="work-order-document" style={{ minWidth: 0, maxWidth: '100%', overflowX: 'clip' }}>
       <style>{'@page { size: A4 landscape; margin: 10mm; }'}</style>
-      <div className="page-head">
-        <div>
-          <h1 style={{ fontSize: 17 }} className="mono">{wo.order_number}</h1>
-          <span className="sub">
-            <EntityDetailsLink entity="project" className="hl-link" href={`/projects/${wo.project?.id}`}>{wo.project?.name}</EntityDetailsLink> /{' '}
-            <EntityDetailsLink entity="subproject" className="hl-link" href={`/subprojects/${wo.subproject?.id}`}>{wo.subproject?.name}</EntityDetailsLink> • {wo.vendor?.name}
-          </span>
-        </div>
-        <div className="actions">
-          <span className={`pill ${wo.status === 'validated' ? 'green' : wo.status === 'closed' ? 'gray' : 'amber'}`}>
-            {wo.status === 'validated' ? (isVendor ? 'Approved' : 'Validated') : wo.status === 'closed' ? 'Closed' : 'Draft'}
-          </span>
-          {hasPerm(user, 'work_orders', 'close') && wo.status === 'validated' && (
-            <button className="btn danger" onClick={openCloseModal}>Close Work Order</button>
-          )}
-          <button className="btn" onClick={() => window.print()} title="Print or save this work order as PDF"><IcDownload /> View / Download PDF</button>
+      <div className="wo-detail-head mb14">
+        <div className="wo-detail-title-row">
+          <div style={{ minWidth: 0 }}>
+            <div className="wo-detail-num-wrap">
+              <h1 className="mono wo-detail-num">{wo.order_number}</h1>
+              <span className={`pill ${wo.status === 'validated' ? 'green' : wo.status === 'rejected' ? 'red' : wo.status === 'closed' ? 'gray' : 'amber'}`}>
+                {wo.status === 'validated' ? (isVendor ? 'Approved' : 'Validated') : wo.status === 'rejected' ? 'Rejected' : wo.status === 'closed' ? 'Closed' : 'Draft'}
+              </span>
+            </div>
+            <div className="sub wo-detail-sub">
+              <EntityDetailsLink entity="project" className="hl-link" href={`/projects/${wo.project?.id}`}>{wo.project?.name}</EntityDetailsLink>
+              <span> / </span>
+              <EntityDetailsLink entity="subproject" className="hl-link" href={`/subprojects/${wo.subproject?.id}`}>{wo.subproject?.name}</EntityDetailsLink>
+              <span> • {wo.vendor?.name}</span>
+            </div>
+          </div>
+          <div className="wo-detail-actions">
+            {!isVendor && hasPerm(user, 'work_orders', 'validate') && (wo.status === 'draft' || wo.status === 'rejected') && (
+              <button className="btn sm green" disabled={acting} onClick={() => changeStatus('validated')}>
+                <IcCheckCircle /> Approve
+              </button>
+            )}
+            {!isVendor && hasPerm(user, 'work_orders', 'validate') && wo.status === 'draft' && (
+              <button className="btn sm danger" disabled={acting} onClick={() => changeStatus('rejected')}>
+                <IcX /> Reject
+              </button>
+            )}
+            {!isVendor && hasPerm(user, 'work_orders', 'edit') && wo.status !== 'closed' && (
+              <button className="btn sm" onClick={() => router.push(`/work-orders?edit=${wo.id}`)}>
+                <IcEdit /> Edit
+              </button>
+            )}
+            {hasPerm(user, 'work_orders', 'close') && wo.status === 'validated' && (
+              <button className="btn sm danger" onClick={openCloseModal}>Close Work Order</button>
+            )}
+            <button className="btn sm" onClick={() => window.print()} title="Print or save this work order as PDF"><IcDownload /> PDF</button>
+          </div>
         </div>
       </div>
 
@@ -151,17 +211,31 @@ export default function WorkOrderDetailPage() {
         </div>
       </div>
 
-      <div className="card card-pad mb14">
-        <div className="detail-kv-grid">
+      <div className="card wo-summary-card mb14">
+        <div className="wo-kpi-strip">
+          <div className="wo-kpi-item primary">
+            <span className="wo-kpi-lbl">WO Value</span>
+            <b className="wo-kpi-val">{inr(wo.total_amount)}</b>
+          </div>
+          <div className="wo-kpi-item">
+            <span className="wo-kpi-lbl">Min Billing Limit</span>
+            <b className="wo-kpi-val">{inr(wo.min_billing_limit)}</b>
+          </div>
+          <div className="wo-kpi-item">
+            <span className="wo-kpi-lbl">Billing Cycle</span>
+            <b className="wo-kpi-val">{wo.billing_cycle || '—'}</b>
+          </div>
+          <div className="wo-kpi-item">
+            <span className="wo-kpi-lbl">Payment Terms</span>
+            <b className="wo-kpi-val">{wo.payment_duration || '—'}</b>
+          </div>
+        </div>
+        <div className="detail-kv-grid wo-meta-grid">
           <div className="span-2"><div className="hint">Category</div><b style={{ textTransform: 'capitalize' }}>{wo.category} — {(wo.category_type || '').replace('_', ' + ')}</b></div>
-          <div><div className="hint">WO Value</div><b>{inr(wo.total_amount)}</b></div>
-          <div className="span-2"><div className="hint">Billing Company</div><b>{wo.billing_company?.name || '—'}</b></div>
-          <div><div className="hint">Min Billing Limit</div><b>{inr(wo.min_billing_limit)}</b></div>
           <div><div className="hint">Order Date</div><b>{fmtDate(wo.order_date)}</b></div>
+          <div><div className="hint">Billing Company</div><b>{wo.billing_company?.name || '—'}</b></div>
           <div><div className="hint">Expected Date</div><b>{fmtDate(wo.expected_date)}</b></div>
-          <div><div className="hint">Billing Cycle</div><b>{wo.billing_cycle || '—'}</b></div>
-          <div><div className="hint">Payment Duration</div><b>{wo.payment_duration || '—'}</b></div>
-          <div><div className="hint">Reference No.</div><b>{wo.reference_number || '—'}</b></div>
+          <div><div className="hint">Reference No.</div><b className="mono">{wo.reference_number || '—'}</b></div>
         </div>
       </div>
 
@@ -264,23 +338,18 @@ export default function WorkOrderDetailPage() {
       <div className="card">
         <div className="card-pad" style={{ paddingBottom: 6 }}>
           <h3 className="card-title">{isVendor ? (wo.status === 'closed' ? 'Work Order Closed' : isOrderExpectedExpired(wo.expected_date) ? 'Expected Date Expired' : 'Create Abstract — enter quantities executed') : 'BOQ Items'}</h3>
-          <div className="card-sub">{isVendor && wo.status === 'closed' ? 'This work order is closed. New abstracts cannot be created.' : isVendor && isOrderExpectedExpired(wo.expected_date) ? 'This work order has passed its expected date. Request a date extension above and get it approved before creating a new abstract.' : 'Quantity entered is checked against the remaining BOQ quantity (approved + pending bills considered)'}</div>
+          <div className="card-sub">
+            {isVendor
+              ? (wo.status === 'closed'
+                ? 'This work order is closed. New abstracts cannot be created.'
+                : isOrderExpectedExpired(wo.expected_date)
+                  ? 'This work order has passed its expected date. Request a date extension above and get it approved before creating a new abstract.'
+                  : 'Quantity entered is checked against the remaining BOQ quantity (approved + pending bills considered)')
+              : 'Work order BOQ items with approved, pending, and remaining quantities.'}
+          </div>
         </div>
         <div className="table-wrap">
           <table className="tbl wo-boq-table responsive-tbl">
-            <colgroup>
-              <col style={{ width: '19%' }} />
-              <col style={{ width: '10%' }} />
-              <col style={{ width: '6%' }} />
-              <col style={{ width: '5%' }} />
-              <col style={{ width: '5%' }} />
-              <col style={{ width: '6%' }} />
-              <col style={{ width: '8%' }} />
-              <col style={{ width: '8%' }} />
-              <col style={{ width: '6%' }} />
-              <col style={{ width: '13%' }} />
-              <col style={{ width: '14%' }} />
-            </colgroup>
             <thead>
               <tr>
                 <th>Description</th>
@@ -289,7 +358,7 @@ export default function WorkOrderDetailPage() {
                 <th className="num col-extra">Approved</th>
                 <th className="num col-extra">Pending</th>
                 <th className="num col-extra">Remaining</th>
-                <th className="col-qty" style={{ width: 110 }}>Quantity</th>
+                {isVendor && <th className="col-qty" style={{ width: 110 }}>Quantity</th>}
                 <th className="num col-extra">Unit Price</th>
                 <th className="num col-extra">GST %</th>
                 <th className="num col-extra">Basic Amount</th>
@@ -299,7 +368,7 @@ export default function WorkOrderDetailPage() {
             <tbody>
               {wo.items.map((it) => {
                 const q = Number(qtys[it.id] || 0);
-                const basic = q * Number(it.rate);
+                const basic = isVendor ? (q * Number(it.rate)) : Number(it.amount || Number(it.quantity) * Number(it.rate));
                 const total = basic + (basic * Number(it.gst_percent)) / 100;
                 const over = q > it.remaining_qty + 0.0001;
                 const open = boqExp.isOpen(it.id);
@@ -315,7 +384,7 @@ export default function WorkOrderDetailPage() {
                 );
                 return (
                   <Fragment key={it.id}>
-                    <tr className={open ? 'row-expanded' : undefined} style={{ opacity: it.remaining_qty <= 0 ? 0.45 : 1 }}>
+                    <tr className={open ? 'row-expanded' : undefined} style={{ opacity: it.remaining_qty <= 0 ? 0.6 : 1 }}>
                       <td>
                         <div className="row-primary-cell">
                           <RowToggle open={open} onClick={() => boqExp.toggle(it.id)} label={it.description || 'BOQ item'} />
@@ -327,7 +396,7 @@ export default function WorkOrderDetailPage() {
                       <td className="num col-extra" style={{ color: 'var(--green)' }}>{it.approved_qty}</td>
                       <td className="num col-extra" style={{ color: 'var(--amber)' }}>{it.pending_qty}</td>
                       <td className="num strong col-extra">{it.remaining_qty}</td>
-                      <td className="col-qty">{qtyInput}</td>
+                      {isVendor && <td className="col-qty">{qtyInput}</td>}
                       <td className="num col-extra">{inr(it.rate, false)} <span className="muted">({it.unit})</span></td>
                       <td className="num col-extra">{Number(it.gst_percent)}%</td>
                       <td className="num col-extra">{inr(basic, false)}</td>
@@ -335,7 +404,7 @@ export default function WorkOrderDetailPage() {
                     </tr>
                     {open && (
                       <tr className="row-detail">
-                        <td colSpan={11}>
+                        <td colSpan={isVendor ? 11 : 10}>
                           <div className="row-detail-grid">
                             <div className="row-detail-item"><span>WBS</span><b className="mono">{it.wbs_code || '—'}</b></div>
                             <div className="row-detail-item"><span>BOQ Qty</span><b>{Number(it.quantity).toLocaleString()} {it.unit ? `(${it.unit})` : ''}</b></div>
@@ -442,6 +511,16 @@ export default function WorkOrderDetailPage() {
     </div>
   );
 
+  const closeQuery = closeSearch.trim().toLowerCase();
+  const closeFilteredItems = wo.items.filter((item) => {
+    if (closeFilter === 'releasing') {
+      const q = Number(closeQuantities[item.id] || 0);
+      if (Number(item.quantity) - q <= 0.0001) return false;
+    }
+    if (!closeQuery) return true;
+    return `${item.wbs_code || ''} ${item.description || ''}`.toLowerCase().includes(closeQuery);
+  });
+
   const closeDialog = closeModal && (
     <Modal
       title={`Close Work Order — ${wo.order_number}`}
@@ -456,43 +535,98 @@ export default function WorkOrderDetailPage() {
         </>
       )}
     >
-      <p className="muted">Review the final executed quantities before closing. Final quantities cannot be below approved abstract quantities or above the work order quantities.</p>
-      <div className="table-wrap">
-        <table className="tbl">
-          <thead><tr><th>WBS</th><th>Description</th><th className="num">Ordered Qty</th><th className="num">Approved Qty</th><th className="num">Remaining Qty</th><th style={{ width: 150 }}>Final Executed Qty</th><th className="num">Unused Amount</th></tr></thead>
+      <p className="muted" style={{ marginTop: 0, marginBottom: 10, fontSize: 12.5 }}>
+        Enter the <b>Release Qty</b> (remaining quantity to return to WBS) for each item.
+      </p>
+
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 10 }}>
+        <input
+          className="input sm"
+          style={{ flex: '1 1 180px', minWidth: 140 }}
+          placeholder="Search WBS or description…"
+          value={closeSearch}
+          onChange={(e) => setCloseSearch(e.target.value)}
+        />
+        <select className="input sm" style={{ width: 'auto' }} value={closeFilter} onChange={(e) => setCloseFilter(e.target.value)}>
+          <option value="all">All ({wo.items.length})</option>
+          <option value="releasing">Releasing &gt; 0</option>
+        </select>
+      </div>
+
+      <div className="table-wrap" style={{ maxHeight: '48vh', overflowY: 'auto' }}>
+        <table className="tbl responsive-tbl">
+          <thead>
+            <tr>
+              <th className="col-extra">WBS</th>
+              <th>Item</th>
+              <th className="num col-extra">Ordered</th>
+              <th className="num col-extra">Approved</th>
+              <th className="col-qty" style={{ width: 130 }}>Release Qty</th>
+              <th className="num col-extra">Unused Amt</th>
+            </tr>
+          </thead>
           <tbody>
-            {wo.items.map((item) => {
+            {closeFilteredItems.map((item) => {
               const quantity = Number(closeQuantities[item.id] || 0);
+              const maxRelease = Math.max(0, Math.round((Number(item.quantity) - Number(item.approved_qty)) * 1000) / 1000);
+              const releaseQty = Math.max(0, Math.round((Number(item.quantity) - quantity) * 1000) / 1000);
               const usedAmount = Math.round(quantity * Number(item.rate) * 100) / 100;
+              const unusedAmount = Math.max(0, Number(item.amount) - usedAmount);
+              const open = closeExp.isOpen(item.id);
               return (
-                <tr key={item.id}>
-                  <td className="mono">{item.wbs_code || '—'}</td>
-                  <td>{item.description}</td>
-                  <td className="num">{Number(item.quantity).toLocaleString()} {item.unit || ''}</td>
-                  <td className="num">{Number(item.approved_qty).toLocaleString()} {item.unit || ''}</td>
-                  <td className="num">{Number(item.remaining_qty).toLocaleString()} {item.unit || ''}</td>
-                  <td>
-                    <input
-                      className="input sm"
-                      type="number"
-                      min={item.approved_qty}
-                      max={item.quantity}
-                      step="0.001"
-                      value={closeQuantities[item.id] ?? ''}
-                      onChange={(event) => setCloseQuantities((current) => ({ ...current, [item.id]: event.target.value }))}
-                      aria-label={`Final executed quantity for ${item.description}`}
-                    />
-                  </td>
-                  <td className="num">{inr(Math.max(0, Number(item.amount) - usedAmount), false)}</td>
-                </tr>
+                <Fragment key={item.id}>
+                  <tr className={open ? 'row-expanded' : undefined}>
+                    <td className="mono col-extra">{item.wbs_code || '—'}</td>
+                    <td>
+                      <div className="row-lead">
+                        <RowToggle open={open} onClick={() => closeExp.toggle(item.id)} label={item.description} />
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 600, fontSize: 12.5 }}>{item.description}</div>
+                          <div className="mono muted" style={{ fontSize: 11 }}>{item.wbs_code || '—'}</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="num col-extra">{Number(item.quantity).toLocaleString()} {item.unit || ''}</td>
+                    <td className="num col-extra">{Number(item.approved_qty).toLocaleString()} {item.unit || ''}</td>
+                    <td className="col-qty">
+                      <input
+                        className="input sm"
+                        type="number"
+                        min={0}
+                        max={maxRelease}
+                        step="0.001"
+                        value={closeQuantities[item.id] === '' ? '' : releaseQty}
+                        onChange={(e) => setReleaseQtyValue(item, e.target.value)}
+                        aria-label={`Release quantity for ${item.description}`}
+                      />
+                    </td>
+                    <td className="num col-extra">{inr(unusedAmount, false)}</td>
+                  </tr>
+                  {open && (
+                    <tr className="row-detail">
+                      <td colSpan={6}>
+                        <div className="row-detail-grid">
+                          <div className="row-detail-item"><span>Ordered Qty</span><b>{Number(item.quantity).toLocaleString()} {item.unit || ''}</b></div>
+                          <div className="row-detail-item"><span>Approved Qty</span><b>{Number(item.approved_qty).toLocaleString()} {item.unit || ''}</b></div>
+                          <div className="row-detail-item"><span>Max Release</span><b>{maxRelease.toLocaleString()} {item.unit || ''}</b></div>
+                          <div className="row-detail-item"><span>Unused Amount</span><b>{inr(unusedAmount)}</b></div>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
               );
             })}
+            {closeFilteredItems.length === 0 && (
+              <tr><td colSpan={6}><div className="empty">No matching items</div></td></tr>
+            )}
           </tbody>
         </table>
       </div>
-      <div className="flex-between mt8" style={{ flexWrap: 'wrap', gap: 8 }}>
-        <span className="muted">Final used amount / unused amount returned to WBS</span>
-        <b>{inr(closeUsedPreview)} / {inr(closeReleasedPreview)}</b>
+
+      <div className="sum-strip mt8" style={{ justifyContent: 'space-between', padding: '8px 12px' }}>
+        <div><div className="k">Final Used Amount</div><div className="v">{inr(closeUsedPreview)}</div></div>
+        <div style={{ textAlign: 'right' }}><div className="k">Unused Returned to WBS</div><div className="v" style={{ color: 'var(--primary)' }}>{inr(closeReleasedPreview)}</div></div>
       </div>
     </Modal>
   );

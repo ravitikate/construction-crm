@@ -21,6 +21,46 @@ export function AuthProvider({ children }) {
 
   useEffect(() => { refresh(); }, [refresh]);
 
+  // Auto-logout immediately when backend returns 401 (expired token/session)
+  // or when another browser tab logs out.
+  useEffect(() => {
+    const forceLogout = () => {
+      setToken(null);
+      setUser(null);
+      setLoading(false);
+      const p = window.location.pathname;
+      if (p !== '/login' && p !== '/') {
+        window.location.replace('/login?expired=1');
+      }
+    };
+    const onExpired = () => forceLogout();
+    const onStorage = (e) => {
+      if (e.key === 'buildbill_token' && !e.newValue) {
+        setUser(null);
+        const p = window.location.pathname;
+        if (p !== '/login' && p !== '/') {
+          window.location.replace('/login');
+        }
+      }
+    };
+    // Silently re-check session validity when the user returns to this tab.
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && getToken()) {
+        api('/me', { silent: true }).catch(() => {
+          // 401 triggers buildbill:session-expired automatically
+        });
+      }
+    };
+    window.addEventListener('buildbill:session-expired', onExpired);
+    window.addEventListener('storage', onStorage);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('buildbill:session-expired', onExpired);
+      window.removeEventListener('storage', onStorage);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
+
   const login = async (username, password) => {
     const d = await api('/login', { method: 'POST', body: { username, password } });
     setToken(d.token);

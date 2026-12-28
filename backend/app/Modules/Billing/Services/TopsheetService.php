@@ -18,12 +18,15 @@ class TopsheetService
     public function build(AbstractBill $bill): array
     {
         $bill->loadMissing([
-            'workOrder.project', 'workOrder.subproject', 'workOrder.vendor',
+            'workOrder.project.tenant', 'workOrder.subproject', 'workOrder.vendor',
             'workOrder.billingCompany.client', 'workOrder.items', 'items.workOrderItem',
-            'approvals.approver', 'debitNote.lines', 'invoices', 'submitter', 'events.actor',
+            'approvals.approver.designation', 'approvals.approver.role',
+            'taxBills.approvals.approver.designation', 'taxBills.approvals.approver.role',
+            'debitNote.lines', 'invoices', 'submitter', 'events.actor',
         ]);
 
         $wo = $bill->workOrder;
+        $dn = $bill->debitNote;
 
         // Approved RA bills raised before this one on the same work order
         $previousBills = AbstractBill::with(['items', 'debitNote'])
@@ -44,7 +47,43 @@ class TopsheetService
             'previous' => round($p[$k], 2), 'current' => round($c[$k], 2), 'cumulative' => round($u[$k], 2),
         ];
 
+        // Actual approvers: prefer latest Tax Bill approvals, fallback to Abstract approvals.
+        // If more than 5 levels exist, display only the LAST 5; if 5 or fewer, display only actual levels.
+        $latestTaxBill = $bill->relationLoaded('taxBills') ? $bill->taxBills->sortByDesc('id')->first() : null;
+        $sourceApprovals = ($latestTaxBill && $latestTaxBill->approvals->isNotEmpty())
+            ? $latestTaxBill->approvals
+            : $bill->approvals;
+        $checkedBy = $sourceApprovals
+            ->sortBy('level')
+            ->values()
+            ->slice(-5)
+            ->values()
+            ->map(fn ($a) => [
+                'level' => (int) $a->level,
+                'name' => $a->approver?->name ?? 'Approver',
+                'designation' => $a->approver?->designation?->name ?? null,
+                'role' => $a->approver?->role?->name ?? null,
+                'status' => $a->status,
+                'acted_at' => $a->acted_at?->format('d M Y'),
+                'signature_url' => $a->status === 'approved' ? $a->approver?->signature_url : null,
+            ])
+            ->all();
+
+        $tenant = $wo->project?->tenant ?? null;
+        if (! $tenant && $wo->project?->tenant_id) {
+            $tenant = \App\Models\SaasTenant::find($wo->project->tenant_id);
+        }
+        $tsSettings = class_exists(\App\Modules\Settings\Services\SettingsStore::class)
+            ? \App\Modules\Settings\Services\SettingsStore::topsheet()
+            : [];
+
         return [
+            'watermark' => [
+                'company_name' => $tenant?->company_name ?: ($wo->billingCompany?->name ?? config('app.name')),
+                'logo_url' => $tenant?->logo_url,
+            ],
+            'topsheet_settings' => $tsSettings,
+            'checked_by' => $checkedBy,
             // ── Header grid (4-column label/value pairs) ──
             'header' => [
                 'trade_firm_name' => $wo->billingCompany?->name ?? config('app.name'),
@@ -67,9 +106,9 @@ class TopsheetService
             'work_order' => [
                 'w_o_loi_order_no' => $wo->order_number,
                 'wo_base_value' => (float) $wo->total_amount,
-                'stage_description' => $wo->reference_number ?: $wo->category_type,
+                'stage_description' => filled($dn?->stage_description) ? $dn->stage_description : ($wo->reference_number ?: $wo->category_type),
                 'addition_of_taxes' => round($wo->items->sum(fn ($i) => (float) $i->amount * (float) $i->gst_percent / 100), 2),
-                'bill_description' => $bill->remarks ?: 'RA Bill #'.$bill->ra_no,
+                'bill_description' => filled($dn?->bill_description) ? $dn->bill_description : ($bill->remarks ?: 'RA Bill #'.$bill->ra_no),
                 'wo_gross_value' => round((float) $wo->total_amount + $wo->items->sum(fn ($i) => (float) $i->amount * (float) $i->gst_percent / 100), 2),
             ],
 
@@ -104,8 +143,7 @@ class TopsheetService
             'net' => $col('net', $prev, $current, $cumulative),
             'net_payable_amount' => round((float) $bill->net_payable, 2),
             'amount_in_words' => $this->inWords((float) $bill->net_payable),
-            'note' => 'ACCOUNTS DEPARTMENT TO CHECK STATUTORY REQUIREMENT',
-            'checked_by' => ['', '', '', '', ''],
+            'note' => filled($tsSettings['footer_note'] ?? null) ? $tsSettings['footer_note'] : 'ACCOUNTS DEPARTMENT TO CHECK STATUTORY REQUIREMENT',
 
             // ── Supporting detail (not printed on the top sheet itself) ──
             'items' => $bill->items->map(fn ($it) => [

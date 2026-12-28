@@ -64,6 +64,7 @@ class VendorController extends Controller
                 'password' => Hash::make($data['password']),
                 'user_type' => 'vendor',
                 'vendor_id' => $vendor->id,
+                'tenant_id' => $vendor->tenant_id,
             ]);
         }
 
@@ -116,6 +117,7 @@ class VendorController extends Controller
                 'password' => Hash::make($data['password']),
                 'user_type' => 'vendor',
                 'vendor_id' => $vendor->id,
+                'tenant_id' => $vendor->tenant_id,
             ]);
         } elseif ($hasUsername || $hasPassword) {
             return response()->json(['message' => 'Enter both username and password to create a login account.'], 422);

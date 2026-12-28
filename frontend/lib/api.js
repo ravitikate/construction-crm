@@ -3,9 +3,16 @@
 import { beginDataLoad, endDataLoad } from '@/lib/loading';
 
 const TOKEN_KEY = 'buildbill_token';
-const GET_CACHE_TTL_MS = 15000;
+const GET_CACHE_TTL_MS = 30000;
 const inflightGets = new Map();
 const getCache = new Map();
+
+function notifySessionExpired() {
+  if (typeof window === 'undefined') return;
+  clearApiCache();
+  localStorage.removeItem(TOKEN_KEY);
+  window.dispatchEvent(new Event('buildbill:session-expired'));
+}
 
 export function clearApiCache() {
   getCache.clear();
@@ -21,6 +28,7 @@ export function setToken(t) {
   clearApiCache();
   if (t) localStorage.setItem(TOKEN_KEY, t);
   else localStorage.removeItem(TOKEN_KEY);
+  window.dispatchEvent(new Event('buildbill:auth-change'));
 }
 
 export async function api(path, { method = 'GET', body, formData, silent = false, fresh = false } = {}) {
@@ -65,8 +73,8 @@ export async function api(path, { method = 'GET', body, formData, silent = false
         // "The <x> module is switched off." or Laravel's route-not-found 404 for a disabled module
         const msg = String(data?.message || '');
         err.moduleOff = res.status === 404 && (/module is switched off\.?$/i.test(msg) || /route api\/.* could not be found/i.test(msg));
-        if (res.status === 401 && typeof window !== 'undefined') {
-          setToken(null);
+        if (res.status === 401 && typeof window !== 'undefined' && path !== '/login') {
+          notifySessionExpired();
         }
         throw err;
       }
@@ -108,7 +116,7 @@ export async function apiDownload(path, fileName) {
     if (!res.ok) {
       let data = null;
       try { data = await res.json(); } catch { /* response may not be JSON */ }
-      if (res.status === 401) setToken(null);
+      if (res.status === 401) notifySessionExpired();
       const error = new Error(data?.message || `Request failed (${res.status})`);
       error.status = res.status;
       error.errors = data?.errors || null;

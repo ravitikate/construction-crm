@@ -1,7 +1,7 @@
 'use client';
 import SearchableSelect from '@/components/SearchableSelect';
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import AppShell from '@/components/AppShell';
 import { apiGet, apiPost, apiDelete } from '@/lib/api';
 import { useAuth, hasPerm } from '@/lib/auth';
@@ -23,23 +23,75 @@ export default function ApprovalFlowPage({ embedded = false, defaultProjectId = 
   const [approvalRequired, setApprovalRequired] = useState(true);
   const [flowError, setFlowError] = useState('');
   const [busy, setBusy] = useState(false);
+  const optionSearchTimers = useRef({});
+  const optionSearchSequence = useRef({});
   const canManage = hasPerm(user, 'approval_flows', 'manage');
 
   useEffect(() => {
     (async () => {
       try {
-        const [p, u] = await Promise.all([apiGet('/projects'), apiGet('/users')]);
-        setProjects(p); setUsers(u.filter((x) => ['employee', 'admin'].includes(x.user_type)));
+        const [projectResult, userResult, selectedProjectResult] = await Promise.all([
+          apiGet('/projects?page=1&per_page=100'),
+          apiGet('/users?user_type=team&page=1&per_page=100'),
+          defaultProjectId ? apiGet(`/projects?id=${defaultProjectId}&page=1&per_page=1`) : Promise.resolve(null),
+        ]);
+        const projectRows = [...(projectResult.data || [])];
+        const selectedProject = selectedProjectResult?.data?.[0];
+        if (selectedProject && !projectRows.some((project) => Number(project.id) === Number(selectedProject.id))) {
+          projectRows.unshift(selectedProject);
+        }
+        setProjects(projectRows);
+        setUsers((userResult.data || []).filter((x) => ['employee', 'admin'].includes(x.user_type)));
         if (defaultProjectId) setProjectId(String(defaultProjectId));
-        else if (p[0]) setProjectId(String(p[0].id));
+        else if (projectRows[0]) setProjectId(String(projectRows[0].id));
       } catch (e) { toast(errMsg(e), 'err'); }
     })();
   }, [defaultProjectId, toast]);
 
   useEffect(() => {
     if (!projectId) return;
-    apiGet(`/subprojects?project_id=${projectId}`).then(setSubs).catch(() => {});
-  }, [projectId]);
+    const loadSubs = async () => {
+      try {
+        const [result, selectedResult] = await Promise.all([
+          apiGet(`/subprojects?project_id=${projectId}&page=1&per_page=100`),
+          defaultSubprojectId
+            ? apiGet(`/subprojects?id=${defaultSubprojectId}&project_id=${projectId}&page=1&per_page=1`)
+            : Promise.resolve(null),
+        ]);
+        const rows = [...(result.data || [])];
+        const selectedSubproject = selectedResult?.data?.[0];
+        if (selectedSubproject && !rows.some((subproject) => Number(subproject.id) === Number(selectedSubproject.id))) {
+          rows.unshift(selectedSubproject);
+        }
+        setSubs(rows);
+      } catch (e) { toast(errMsg(e), 'err'); }
+    };
+    loadSubs();
+  }, [defaultSubprojectId, projectId, toast]);
+
+  useEffect(() => () => {
+    Object.values(optionSearchTimers.current).forEach(clearTimeout);
+  }, []);
+
+  const searchOptions = (key, endpoint, query, setter, selectedIds = [], filters = {}) => {
+    clearTimeout(optionSearchTimers.current[key]);
+    const sequence = (optionSearchSequence.current[key] || 0) + 1;
+    optionSearchSequence.current[key] = sequence;
+    optionSearchTimers.current[key] = setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ page: '1', per_page: '100', ...filters });
+        if (query.trim()) params.set('search', query.trim());
+        const result = await apiGet(`${endpoint}?${params}`, { silent: true });
+        if (optionSearchSequence.current[key] !== sequence) return;
+        const rows = result.data || [];
+        const preserveIds = new Set(selectedIds.map(String));
+        setter((previous) => {
+          const preserved = previous.filter((row) => preserveIds.has(String(row.id)) && !rows.some((item) => String(item.id) === String(row.id)));
+          return [...preserved, ...rows];
+        });
+      } catch (e) { toast(errMsg(e), 'err'); }
+    }, 250);
+  };
 
   const loadFlow = useCallback(async () => {
     if (!projectId) return;
@@ -50,7 +102,15 @@ export default function ApprovalFlowPage({ embedded = false, defaultProjectId = 
       setFlow(d.flow);
       setInherited(d.inherited_from_project);
       setApprovalRequired(d.flow ? d.flow.approval_required !== false : true);
-      setLevels(d.flow?.levels?.length ? d.flow.levels.map((l) => ({ user_id: l.user_id, designation: l.designation || '', time_limit: l.time_limit, time_unit: l.time_unit })) : [{ user_id: '', designation: '', time_limit: 1, time_unit: 'days' }]);
+      const nextLevels = d.flow?.levels?.length ? d.flow.levels.map((l) => ({ user_id: l.user_id, designation: l.designation || '', time_limit: l.time_limit, time_unit: l.time_unit })) : [{ user_id: '', designation: '', time_limit: 1, time_unit: 'days' }];
+      setLevels(nextLevels);
+      const userIds = nextLevels.map((level) => level.user_id).filter(Boolean);
+      if (userIds.length) {
+        const params = new URLSearchParams({ user_type: 'team', ids: userIds.join(','), page: '1', per_page: '100' });
+        apiGet(`/users?${params}`, { silent: true })
+          .then((result) => setUsers((previous) => [...previous, ...(result.data || []).filter((item) => !previous.some((row) => Number(row.id) === Number(item.id)))]))
+          .catch((e) => toast(errMsg(e), 'err'));
+      }
     } catch (e) { toast(errMsg(e), 'err'); }
   }, [projectId, subprojectId, toast]);
 
@@ -138,7 +198,12 @@ export default function ApprovalFlowPage({ embedded = false, defaultProjectId = 
           {!embedded && (
             <div className="field">
               <label>Project</label>
-              <SearchableSelect className="input" value={projectId} onChange={(e) => { setProjectId(e.target.value); setSubprojectId(''); }}>
+              <SearchableSelect
+                className="input"
+                value={projectId}
+                onChange={(e) => { setProjectId(e.target.value); setSubprojectId(''); }}
+                onSearchQuery={(query) => searchOptions('projects', '/projects', query, setProjects, [projectId])}
+              >
                 {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </SearchableSelect>
             </div>
@@ -146,7 +211,12 @@ export default function ApprovalFlowPage({ embedded = false, defaultProjectId = 
           {!defaultSubprojectId && (
             <div className="field">
               <label>Applies to</label>
-              <SearchableSelect className="input" value={subprojectId} onChange={(e) => setSubprojectId(e.target.value)}>
+              <SearchableSelect
+                className="input"
+                value={subprojectId}
+                onChange={(e) => setSubprojectId(e.target.value)}
+                onSearchQuery={(query) => searchOptions('subprojects', '/subprojects', query, setSubs, [subprojectId], { project_id: projectId })}
+              >
                 <option value="">Project-level (all towers without a specific flow)</option>
                 {subs.map((s) => <option key={s.id} value={s.id}>Tower: {s.name}</option>)}
               </SearchableSelect>
@@ -201,6 +271,7 @@ export default function ApprovalFlowPage({ embedded = false, defaultProjectId = 
                     aria-label={`Approver for level ${i + 1}`}
                     value={l.user_id}
                     disabled={!canManage}
+                    onSearchQuery={(query) => searchOptions('users', '/users', query, setUsers, levels.map((level) => level.user_id).filter(Boolean), { user_type: 'team' })}
                     onChange={(e) => {
                       const uid = e.target.value;
                       const picked = users.find((u) => String(u.id) === String(uid));

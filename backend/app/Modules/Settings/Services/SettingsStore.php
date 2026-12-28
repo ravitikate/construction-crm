@@ -136,6 +136,26 @@ class SettingsStore
         return in_array($stage, ['abstract', 'invoice', 'both'], true) ? $stage : 'both';
     }
 
+    /** Default Top Sheet watermark & logo settings (per-company). */
+    public const TOPSHEET_DEFAULTS = [
+        'show_watermark' => true,
+        'watermark_style' => 'both', // both | logo | text
+        'watermark_text' => '',
+        'watermark_opacity' => 0.065,
+        'show_logo' => true,
+        'logo_position' => 'top-left', // top-left | top-center | top-right | bottom-left | bottom-right
+        'footer_note' => 'ACCOUNTS DEPARTMENT TO CHECK STATUTORY REQUIREMENT',
+    ];
+
+    public static function topsheet(): array
+    {
+        $saved = self::get('topsheet', 'config', []);
+        if (! is_array($saved)) {
+            $saved = [];
+        }
+        return array_merge(self::TOPSHEET_DEFAULTS, $saved);
+    }
+
     /** Is a channel enabled globally AND for this event? */
     public static function shouldSend(string $event, string $channel): bool
     {

@@ -1,9 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import AppShell from '@/components/AppShell';
+import { RowToggle, useExpandableRows } from '@/components/DataTableControls';
 import { apiGet } from '@/lib/api';
 import { useToast, errMsg } from '@/components/Toast';
 import { inr, fmtDate } from '@/lib/format';
@@ -28,6 +29,7 @@ const STATUS_PILL = { active: 'green', trial: 'amber', suspended: 'red', paid: '
 export default function SaasCompanyDetailPage() {
   const { id } = useParams();
   const toast = useToast();
+  const expand = useExpandableRows();
   const [data, setData] = useState(null);
   const [tab, setTab] = useState('overview');
   const [subnavOpen, setSubnavOpen] = useState(false);
@@ -148,7 +150,7 @@ export default function SaasCompanyDetailPage() {
           ))}
         </aside>
 
-        <div className="project-workspace-content">
+        <div className="project-workspace-content" style={{ minWidth: 0, maxWidth: '100%' }}>
           {tab === 'overview' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div className="dash-kpi-grid">
@@ -166,169 +168,352 @@ export default function SaasCompanyDetailPage() {
           )}
 
           {tab === 'projects' && (
-            <div className="card table-wrap">
-              <table className="tbl">
-                <thead><tr><th>Project</th><th>Code</th><th>Client</th><th>Status</th><th></th></tr></thead>
-                <tbody>
-                  {(data?.projects || []).map((p) => (
-                    <tr key={p.id}>
-                      <td className="strong">{p.name}</td>
-                      <td className="mono muted">{p.short_code || '—'}</td>
-                      <td>{p.client?.name || '—'}</td>
-                      <td><span className={`pill ${p.is_active ? 'green' : 'gray'}`}>{p.is_active ? 'Active' : 'Inactive'}</span></td>
-                      <td><Link className="btn xs primary" href={`/projects/${p.id}`}>Open →</Link></td>
+            <div className="card">
+              <div className="table-wrap">
+                <table className="tbl responsive-tbl">
+                  <thead>
+                    <tr>
+                      <th>Project</th>
+                      <th className="col-extra">Code</th>
+                      <th className="col-extra">Client</th>
+                      <th className="col-extra">Status</th>
+                      <th style={{ textAlign: 'right', width: 90 }}>Action</th>
                     </tr>
-                  ))}
-                  {!data?.projects?.length && <tr><td colSpan={5}><div className="empty">No projects yet.</div></td></tr>}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {(data?.projects || []).map((p) => {
+                      const key = `p-${p.id}`;
+                      const open = expand.isOpen(key);
+                      return (
+                        <Fragment key={key}>
+                          <tr className={open ? 'row-expanded' : undefined}>
+                            <td className="strong"><div className="row-lead"><RowToggle open={open} onClick={() => expand.toggle(key)} label={p.name} /><span>{p.name}</span></div></td>
+                            <td className="col-extra mono muted">{p.short_code || '—'}</td>
+                            <td className="col-extra">{p.client?.name || '—'}</td>
+                            <td className="col-extra"><span className={`pill ${p.is_active ? 'green' : 'gray'}`}>{p.is_active ? 'Active' : 'Inactive'}</span></td>
+                            <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}><Link className="btn xs primary" href={`/projects/${p.id}`}>Open →</Link></td>
+                          </tr>
+                          {open && (
+                            <tr className="row-detail"><td colSpan={5}><div className="row-detail-grid">
+                              <div className="row-detail-item"><span>Code</span><b className="mono">{p.short_code || '—'}</b></div>
+                              <div className="row-detail-item"><span>Client</span><b>{p.client?.name || '—'}</b></div>
+                              <div className="row-detail-item"><span>Status</span><span><span className={`pill ${p.is_active ? 'green' : 'gray'}`}>{p.is_active ? 'Active' : 'Inactive'}</span></span></div>
+                            </div></td></tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                    {!data?.projects?.length && <tr><td colSpan={5}><div className="empty">No projects yet.</div></td></tr>}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
           {tab === 'budgets' && (
-            <div className="card table-wrap">
-              <table className="tbl">
-                <thead><tr><th>Budget</th><th>Project / Tower</th><th className="num">Amount</th><th>Status</th></tr></thead>
-                <tbody>
-                  {(data?.budgets || []).map((b) => (
-                    <tr key={b.id}>
-                      <td className="strong">{b.title || `Budget #${b.id}`}</td>
-                      <td>{b.project?.name || '—'}{b.subproject?.name ? ` / ${b.subproject.name}` : ''}</td>
-                      <td className="num strong">{inr(b.total_amount)}</td>
-                      <td><span className={`pill ${STATUS_PILL[b.status] || 'gray'}`} style={{ textTransform: 'capitalize' }}>{b.status}</span></td>
+            <div className="card">
+              <div className="table-wrap">
+                <table className="tbl responsive-tbl">
+                  <thead>
+                    <tr>
+                      <th>Budget</th>
+                      <th className="col-extra">Project / Tower</th>
+                      <th className="num">Amount</th>
+                      <th className="col-extra">Status</th>
                     </tr>
-                  ))}
-                  {!data?.budgets?.length && <tr><td colSpan={4}><div className="empty">No budgets yet.</div></td></tr>}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {(data?.budgets || []).map((b) => {
+                      const key = `b-${b.id}`;
+                      const open = expand.isOpen(key);
+                      const proj = `${b.project?.name || '—'}${b.subproject?.name ? ` / ${b.subproject.name}` : ''}`;
+                      return (
+                        <Fragment key={key}>
+                          <tr className={open ? 'row-expanded' : undefined}>
+                            <td className="strong"><div className="row-lead"><RowToggle open={open} onClick={() => expand.toggle(key)} label={b.title || `Budget #${b.id}`} /><span>{b.title || `Budget #${b.id}`}</span></div></td>
+                            <td className="col-extra">{proj}</td>
+                            <td className="num strong">{inr(b.total_amount)}</td>
+                            <td className="col-extra"><span className={`pill ${STATUS_PILL[b.status] || 'gray'}`} style={{ textTransform: 'capitalize' }}>{b.status}</span></td>
+                          </tr>
+                          {open && (
+                            <tr className="row-detail"><td colSpan={4}><div className="row-detail-grid">
+                              <div className="row-detail-item"><span>Project / Tower</span><b>{proj}</b></div>
+                              <div className="row-detail-item"><span>Status</span><span><span className={`pill ${STATUS_PILL[b.status] || 'gray'}`} style={{ textTransform: 'capitalize' }}>{b.status}</span></span></div>
+                            </div></td></tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                    {!data?.budgets?.length && <tr><td colSpan={4}><div className="empty">No budgets yet.</div></td></tr>}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
           {tab === 'orders' && (
-            <div className="card table-wrap">
-              <table className="tbl">
-                <thead><tr><th>Type</th><th>Order No.</th><th>Vendor</th><th className="num">Amount</th><th>Status</th><th></th></tr></thead>
-                <tbody>
-                  {(data?.work_orders || []).map((w) => (
-                    <tr key={`wo-${w.id}`}>
-                      <td><span className="pill blue">WO</span></td>
-                      <td className="mono strong">{w.order_number}</td>
-                      <td>{w.vendor?.name || '—'}</td>
-                      <td className="num strong">{inr(w.total_amount)}</td>
-                      <td><span className={`pill ${STATUS_PILL[w.status] || 'gray'}`} style={{ textTransform: 'capitalize' }}>{w.status}</span></td>
-                      <td><Link className="btn xs primary" href={`/work-orders/${w.id}`}>Open →</Link></td>
+            <div className="card">
+              <div className="table-wrap">
+                <table className="tbl responsive-tbl">
+                  <thead>
+                    <tr>
+                      <th className="col-extra">Type</th>
+                      <th>Order No.</th>
+                      <th className="col-extra">Vendor</th>
+                      <th className="num">Amount</th>
+                      <th className="col-extra">Status</th>
+                      <th className="col-extra" style={{ textAlign: 'right' }}>Action</th>
                     </tr>
-                  ))}
-                  {(data?.purchase_orders || []).map((p) => (
-                    <tr key={`po-${p.id}`}>
-                      <td><span className="pill green">PO</span></td>
-                      <td className="mono strong">{p.order_number}</td>
-                      <td>{p.vendor?.name || '—'}</td>
-                      <td className="num strong">{inr(p.total_amount)}</td>
-                      <td><span className={`pill ${STATUS_PILL[p.status] || 'gray'}`} style={{ textTransform: 'capitalize' }}>{p.status}</span></td>
-                      <td><Link className="btn xs primary" href={`/purchase-orders/${p.id}`}>Open →</Link></td>
-                    </tr>
-                  ))}
-                  {!data?.work_orders?.length && !data?.purchase_orders?.length && <tr><td colSpan={6}><div className="empty">No work orders or purchase orders yet.</div></td></tr>}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {[
+                      ...(data?.work_orders || []).map((w) => ({ ...w, _kind: 'WO', _href: `/work-orders/${w.id}`, _pill: 'blue' })),
+                      ...(data?.purchase_orders || []).map((p) => ({ ...p, _kind: 'PO', _href: `/purchase-orders/${p.id}`, _pill: 'green' })),
+                    ].map((o) => {
+                      const key = `${o._kind}-${o.id}`;
+                      const open = expand.isOpen(key);
+                      return (
+                        <Fragment key={key}>
+                          <tr className={open ? 'row-expanded' : undefined}>
+                            <td className="col-extra"><span className={`pill ${o._pill}`}>{o._kind}</span></td>
+                            <td className="mono strong"><div className="row-lead"><RowToggle open={open} onClick={() => expand.toggle(key)} label={o.order_number} /><Link className="hl-link mono wo-order-num-link" href={o._href}>{o.order_number}</Link></div></td>
+                            <td className="col-extra">{o.vendor?.name || '—'}</td>
+                            <td className="num strong">{inr(o.total_amount)}</td>
+                            <td className="col-extra"><span className={`pill ${STATUS_PILL[o.status] || 'gray'}`} style={{ textTransform: 'capitalize' }}>{o.status}</span></td>
+                            <td className="col-extra" style={{ textAlign: 'right' }}><Link className="btn xs primary" href={o._href}>Open →</Link></td>
+                          </tr>
+                          {open && (
+                            <tr className="row-detail"><td colSpan={6}><div className="row-detail-grid">
+                              <div className="row-detail-item"><span>Type</span><span><span className={`pill ${o._pill}`}>{o._kind}</span></span></div>
+                              <div className="row-detail-item"><span>Vendor</span><b>{o.vendor?.name || '—'}</b></div>
+                              <div className="row-detail-item"><span>Status</span><span><span className={`pill ${STATUS_PILL[o.status] || 'gray'}`} style={{ textTransform: 'capitalize' }}>{o.status}</span></span></div>
+                              <div className="row-detail-item"><span>Action</span><Link className="btn xs primary" href={o._href}>Open →</Link></div>
+                            </div></td></tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                    {!data?.work_orders?.length && !data?.purchase_orders?.length && <tr><td colSpan={6}><div className="empty">No work orders or purchase orders yet.</div></td></tr>}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
           {tab === 'bills' && (
-            <div className="card table-wrap">
-              <table className="tbl">
-                <thead><tr><th>Bill / Abstract</th><th>Vendor</th><th className="num">Net Payable</th><th className="num">Paid</th><th>Status</th><th></th></tr></thead>
-                <tbody>
-                  {(data?.bills || []).map((b) => (
-                    <tr key={b.id}>
-                      <td className="mono strong">{b.bill_number || b.abstract_number}</td>
-                      <td>{b.vendor}</td>
-                      <td className="num strong">{inr(b.net_payable)}</td>
-                      <td className="num" style={{ color: b.paid_amount > 0 ? 'var(--green)' : undefined }}>{inr(b.paid_amount)}</td>
-                      <td><span className={`pill ${STATUS_PILL[b.status] || 'gray'}`} style={{ textTransform: 'capitalize' }}>{String(b.status || '').replace(/_/g, ' ')}</span></td>
-                      <td><Link className="btn xs primary" href={`/bills/${b.id}`}>Open →</Link></td>
+            <div className="card">
+              <div className="table-wrap">
+                <table className="tbl responsive-tbl">
+                  <thead>
+                    <tr>
+                      <th>Bill / Abstract</th>
+                      <th className="col-extra">Vendor</th>
+                      <th className="num">Net Payable</th>
+                      <th className="num col-extra">Paid</th>
+                      <th className="col-extra">Status</th>
+                      <th className="col-extra" style={{ textAlign: 'right' }}>Action</th>
                     </tr>
-                  ))}
-                  {!data?.bills?.length && <tr><td colSpan={6}><div className="empty">No bills yet.</div></td></tr>}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {(data?.bills || []).map((b) => {
+                      const key = `bill-${b.id}`;
+                      const open = expand.isOpen(key);
+                      const label = b.bill_number || b.abstract_number;
+                      return (
+                        <Fragment key={key}>
+                          <tr className={open ? 'row-expanded' : undefined}>
+                            <td className="mono strong"><div className="row-lead"><RowToggle open={open} onClick={() => expand.toggle(key)} label={label} /><Link className="hl-link mono wo-order-num-link" href={`/bills/${b.id}`}>{label}</Link></div></td>
+                            <td className="col-extra">{b.vendor}</td>
+                            <td className="num strong">{inr(b.net_payable)}</td>
+                            <td className="num col-extra" style={{ color: b.paid_amount > 0 ? 'var(--green)' : undefined }}>{inr(b.paid_amount)}</td>
+                            <td className="col-extra"><span className={`pill ${STATUS_PILL[b.status] || 'gray'}`} style={{ textTransform: 'capitalize' }}>{String(b.status || '').replace(/_/g, ' ')}</span></td>
+                            <td className="col-extra" style={{ textAlign: 'right' }}><Link className="btn xs primary" href={`/bills/${b.id}`}>Open →</Link></td>
+                          </tr>
+                          {open && (
+                            <tr className="row-detail"><td colSpan={6}><div className="row-detail-grid">
+                              <div className="row-detail-item"><span>Vendor</span><b>{b.vendor}</b></div>
+                              <div className="row-detail-item"><span>Paid</span><b style={{ color: b.paid_amount > 0 ? 'var(--green)' : undefined }}>{inr(b.paid_amount)}</b></div>
+                              <div className="row-detail-item"><span>Status</span><span><span className={`pill ${STATUS_PILL[b.status] || 'gray'}`} style={{ textTransform: 'capitalize' }}>{String(b.status || '').replace(/_/g, ' ')}</span></span></div>
+                              <div className="row-detail-item"><span>Action</span><Link className="btn xs primary" href={`/bills/${b.id}`}>Open →</Link></div>
+                            </div></td></tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                    {!data?.bills?.length && <tr><td colSpan={6}><div className="empty">No bills yet.</div></td></tr>}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
           {tab === 'payments' && (
-            <div className="card table-wrap">
-              <table className="tbl">
-                <thead><tr><th>Bill</th><th>Vendor</th><th>Mode</th><th>Date</th><th className="num">Amount</th></tr></thead>
-                <tbody>
-                  {(data?.payments || []).map((p) => (
-                    <tr key={p.id}>
-                      <td><Link className="hl-link mono" href={`/bills/${p.bill_id}`}>{p.bill_number}</Link></td>
-                      <td>{p.vendor}</td>
-                      <td style={{ textTransform: 'capitalize' }}>{p.mode || '—'}</td>
-                      <td style={{ whiteSpace: 'nowrap' }}>{fmtDate(p.payment_date)}</td>
-                      <td className="num strong" style={{ color: 'var(--green)' }}>{inr(p.amount)}</td>
+            <div className="card">
+              <div className="table-wrap">
+                <table className="tbl responsive-tbl">
+                  <thead>
+                    <tr>
+                      <th>Bill</th>
+                      <th className="col-extra">Vendor</th>
+                      <th className="col-extra">Mode</th>
+                      <th className="col-extra">Date</th>
+                      <th className="num">Amount</th>
                     </tr>
-                  ))}
-                  {!data?.payments?.length && <tr><td colSpan={5}><div className="empty">No payments yet.</div></td></tr>}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {(data?.payments || []).map((p) => {
+                      const key = `pay-${p.id}`;
+                      const open = expand.isOpen(key);
+                      return (
+                        <Fragment key={key}>
+                          <tr className={open ? 'row-expanded' : undefined}>
+                            <td><div className="row-lead"><RowToggle open={open} onClick={() => expand.toggle(key)} label={p.bill_number} /><Link className="hl-link mono wo-order-num-link" href={`/bills/${p.bill_id}`}>{p.bill_number}</Link></div></td>
+                            <td className="col-extra">{p.vendor}</td>
+                            <td className="col-extra" style={{ textTransform: 'capitalize' }}>{p.mode || '—'}</td>
+                            <td className="col-extra" style={{ whiteSpace: 'nowrap' }}>{fmtDate(p.payment_date)}</td>
+                            <td className="num strong" style={{ color: 'var(--green)' }}>{inr(p.amount)}</td>
+                          </tr>
+                          {open && (
+                            <tr className="row-detail"><td colSpan={5}><div className="row-detail-grid">
+                              <div className="row-detail-item"><span>Vendor</span><b>{p.vendor}</b></div>
+                              <div className="row-detail-item"><span>Mode</span><b style={{ textTransform: 'capitalize' }}>{p.mode || '—'}</b></div>
+                              <div className="row-detail-item"><span>Date</span><b>{fmtDate(p.payment_date)}</b></div>
+                            </div></td></tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                    {!data?.payments?.length && <tr><td colSpan={5}><div className="empty">No payments yet.</div></td></tr>}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
           {tab === 'wbs' && (
-            <div className="card table-wrap">
-              <table className="tbl">
-                <thead><tr><th>WBS Code</th><th>Budget Head</th><th>Description</th><th>Status</th></tr></thead>
-                <tbody>
-                  {(data?.wbs_codes || []).map((w) => (
-                    <tr key={w.id}>
-                      <td className="mono strong">{w.code}</td>
-                      <td>{w.budget_head || '—'}</td>
-                      <td className="muted">{w.description || '—'}</td>
-                      <td><span className={`pill ${w.is_active ? 'green' : 'gray'}`}>{w.is_active ? 'Active' : 'Off'}</span></td>
+            <div className="card">
+              <div className="table-wrap">
+                <table className="tbl responsive-tbl">
+                  <thead>
+                    <tr>
+                      <th>WBS Code</th>
+                      <th className="col-extra">Budget Head</th>
+                      <th className="col-extra">Description</th>
+                      <th>Status</th>
                     </tr>
-                  ))}
-                  {!data?.wbs_codes?.length && <tr><td colSpan={4}><div className="empty">No WBS codes found.</div></td></tr>}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {(data?.wbs_codes || []).map((w) => {
+                      const key = `wbs-${w.id}`;
+                      const open = expand.isOpen(key);
+                      return (
+                        <Fragment key={key}>
+                          <tr className={open ? 'row-expanded' : undefined}>
+                            <td className="mono strong"><div className="row-lead"><RowToggle open={open} onClick={() => expand.toggle(key)} label={w.code} /><span>{w.code}</span></div></td>
+                            <td className="col-extra">{w.budget_head || '—'}</td>
+                            <td className="col-extra muted">{w.description || '—'}</td>
+                            <td><span className={`pill ${w.is_active ? 'green' : 'gray'}`}>{w.is_active ? 'Active' : 'Off'}</span></td>
+                          </tr>
+                          {open && (
+                            <tr className="row-detail"><td colSpan={4}><div className="row-detail-grid">
+                              <div className="row-detail-item"><span>Budget Head</span><b>{w.budget_head || '—'}</b></div>
+                              <div className="row-detail-item span-2"><span>Description</span><b>{w.description || '—'}</b></div>
+                            </div></td></tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                    {!data?.wbs_codes?.length && <tr><td colSpan={4}><div className="empty">No WBS codes found.</div></td></tr>}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
           {tab === 'parties' && (
-            <div className="card table-wrap">
-              <table className="tbl">
-                <thead><tr><th>Type</th><th>Name</th><th>Email / Phone</th><th>GSTIN</th></tr></thead>
-                <tbody>
-                  {(data?.clients || []).map((c) => (
-                    <tr key={`c-${c.id}`}><td><span className="pill blue">Client</span></td><td className="strong">{c.name}</td><td className="muted">{c.email || c.phone || '—'}</td><td className="mono">{c.gstin || '—'}</td></tr>
-                  ))}
-                  {(data?.vendors || []).map((v) => (
-                    <tr key={`v-${v.id}`}><td><span className="pill amber">Vendor</span></td><td className="strong">{v.name}</td><td className="muted">{v.email || v.phone || '—'}</td><td className="mono">{v.gstin || '—'}</td></tr>
-                  ))}
-                  {!data?.clients?.length && !data?.vendors?.length && <tr><td colSpan={4}><div className="empty">No clients or vendors yet.</div></td></tr>}
-                </tbody>
-              </table>
+            <div className="card">
+              <div className="table-wrap">
+                <table className="tbl responsive-tbl">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Type</th>
+                      <th className="col-extra">Email / Phone</th>
+                      <th className="col-extra">GSTIN</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[
+                      ...(data?.clients || []).map((c) => ({ ...c, _type: 'Client', _pill: 'blue' })),
+                      ...(data?.vendors || []).map((v) => ({ ...v, _type: 'Vendor', _pill: 'amber' })),
+                    ].map((pt) => {
+                      const key = `${pt._type}-${pt.id}`;
+                      const open = expand.isOpen(key);
+                      return (
+                        <Fragment key={key}>
+                          <tr className={open ? 'row-expanded' : undefined}>
+                            <td className="strong"><div className="row-lead"><RowToggle open={open} onClick={() => expand.toggle(key)} label={pt.name} /><span>{pt.name}</span></div></td>
+                            <td><span className={`pill ${pt._pill}`}>{pt._type}</span></td>
+                            <td className="col-extra muted">{pt.email || pt.phone || '—'}</td>
+                            <td className="col-extra mono">{pt.gstin || '—'}</td>
+                          </tr>
+                          {open && (
+                            <tr className="row-detail"><td colSpan={4}><div className="row-detail-grid">
+                              <div className="row-detail-item"><span>Email / Phone</span><b>{pt.email || pt.phone || '—'}</b></div>
+                              <div className="row-detail-item"><span>GSTIN</span><b className="mono">{pt.gstin || '—'}</b></div>
+                            </div></td></tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                    {!data?.clients?.length && !data?.vendors?.length && <tr><td colSpan={4}><div className="empty">No clients or vendors yet.</div></td></tr>}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
           {tab === 'users' && (
-            <div className="card table-wrap">
-              <table className="tbl">
-                <thead><tr><th>Name</th><th>Email / Username</th><th>Role</th><th>Dept / Desig</th><th>Status</th></tr></thead>
-                <tbody>
-                  {(data?.users || []).map((u) => (
-                    <tr key={u.id}>
-                      <td className="strong">{u.name}</td>
-                      <td className="muted">{u.email || u.username || '—'}</td>
-                      <td><span className="pill blue">{u.role?.name || u.user_type}</span></td>
-                      <td className="muted">{[u.department?.name, u.designation?.name].filter(Boolean).join(' · ') || '—'}</td>
-                      <td><span className={`pill ${u.is_active ? 'green' : 'red'}`}>{u.is_active ? 'Active' : 'Inactive'}</span></td>
+            <div className="card">
+              <div className="table-wrap">
+                <table className="tbl responsive-tbl">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th className="col-extra">Email / Username</th>
+                      <th className="col-extra">Role</th>
+                      <th className="col-extra">Dept / Desig</th>
+                      <th>Status</th>
                     </tr>
-                  ))}
-                  {!data?.users?.length && <tr><td colSpan={5}><div className="empty">No users yet.</div></td></tr>}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {(data?.users || []).map((u) => {
+                      const key = `u-${u.id}`;
+                      const open = expand.isOpen(key);
+                      const deptDesig = [u.department?.name, u.designation?.name].filter(Boolean).join(' · ') || '—';
+                      return (
+                        <Fragment key={key}>
+                          <tr className={open ? 'row-expanded' : undefined}>
+                            <td className="strong"><div className="row-lead"><RowToggle open={open} onClick={() => expand.toggle(key)} label={u.name} /><span>{u.name}</span></div></td>
+                            <td className="col-extra muted">{u.email || u.username || '—'}</td>
+                            <td className="col-extra"><span className="pill blue">{u.role?.name || u.user_type}</span></td>
+                            <td className="col-extra muted">{deptDesig}</td>
+                            <td><span className={`pill ${u.is_active ? 'green' : 'red'}`}>{u.is_active ? 'Active' : 'Inactive'}</span></td>
+                          </tr>
+                          {open && (
+                            <tr className="row-detail"><td colSpan={5}><div className="row-detail-grid">
+                              <div className="row-detail-item"><span>Email / Username</span><b>{u.email || u.username || '—'}</b></div>
+                              <div className="row-detail-item"><span>Role</span><span><span className="pill blue">{u.role?.name || u.user_type}</span></span></div>
+                              <div className="row-detail-item span-2"><span>Dept / Desig</span><b>{deptDesig}</b></div>
+                            </div></td></tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                    {!data?.users?.length && <tr><td colSpan={5}><div className="empty">No users yet.</div></td></tr>}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
@@ -349,23 +534,48 @@ export default function SaasCompanyDetailPage() {
           )}
 
           {tab === 'invoices' && (
-            <div className="card table-wrap">
-              <table className="tbl">
-                <thead><tr><th>Invoice No.</th><th>Plan</th><th>Gateway</th><th className="num">Amount</th><th>Status</th><th>Paid Date</th></tr></thead>
-                <tbody>
-                  {(data?.invoices || []).map((inv) => (
-                    <tr key={inv.id}>
-                      <td className="mono strong">{inv.invoice_number}</td>
-                      <td>{inv.plan?.name || '—'}</td>
-                      <td style={{ textTransform: 'capitalize' }}>{String(inv.gateway || '').replace('_', ' ')}</td>
-                      <td className="num strong">{inr(inv.amount)}</td>
-                      <td><span className={`pill ${STATUS_PILL[inv.status] || 'gray'}`} style={{ textTransform: 'capitalize' }}>{inv.status}</span></td>
-                      <td style={{ whiteSpace: 'nowrap' }}>{fmtDate(inv.paid_at)}</td>
+            <div className="card">
+              <div className="table-wrap">
+                <table className="tbl responsive-tbl">
+                  <thead>
+                    <tr>
+                      <th>Invoice No.</th>
+                      <th className="col-extra">Plan</th>
+                      <th className="col-extra">Gateway</th>
+                      <th className="num">Amount</th>
+                      <th className="col-extra">Status</th>
+                      <th className="col-extra">Paid Date</th>
                     </tr>
-                  ))}
-                  {!data?.invoices?.length && <tr><td colSpan={6}><div className="empty">No SaaS invoices yet.</div></td></tr>}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {(data?.invoices || []).map((inv) => {
+                      const key = `inv-${inv.id}`;
+                      const open = expand.isOpen(key);
+                      return (
+                        <Fragment key={key}>
+                          <tr className={open ? 'row-expanded' : undefined}>
+                            <td className="mono strong"><div className="row-lead"><RowToggle open={open} onClick={() => expand.toggle(key)} label={inv.invoice_number} /><span>{inv.invoice_number}</span></div></td>
+                            <td className="col-extra">{inv.plan?.name || '—'}</td>
+                            <td className="col-extra" style={{ textTransform: 'capitalize' }}>{String(inv.gateway || '').replace('_', ' ')}</td>
+                            <td className="num strong">{inr(inv.amount)}</td>
+                            <td className="col-extra"><span className={`pill ${STATUS_PILL[inv.status] || 'gray'}`} style={{ textTransform: 'capitalize' }}>{inv.status}</span></td>
+                            <td className="col-extra" style={{ whiteSpace: 'nowrap' }}>{fmtDate(inv.paid_at)}</td>
+                          </tr>
+                          {open && (
+                            <tr className="row-detail"><td colSpan={6}><div className="row-detail-grid">
+                              <div className="row-detail-item"><span>Plan</span><b>{inv.plan?.name || '—'}</b></div>
+                              <div className="row-detail-item"><span>Gateway</span><b style={{ textTransform: 'capitalize' }}>{String(inv.gateway || '').replace('_', ' ')}</b></div>
+                              <div className="row-detail-item"><span>Status</span><span><span className={`pill ${STATUS_PILL[inv.status] || 'gray'}`} style={{ textTransform: 'capitalize' }}>{inv.status}</span></span></div>
+                              <div className="row-detail-item"><span>Paid Date</span><b>{fmtDate(inv.paid_at)}</b></div>
+                            </div></td></tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                    {!data?.invoices?.length && <tr><td colSpan={6}><div className="empty">No SaaS invoices yet.</div></td></tr>}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>

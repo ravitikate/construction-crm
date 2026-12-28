@@ -17,6 +17,9 @@ class ProjectController extends Controller
     public function index(Request $request)
     {
         $q = Project::with('client:id,name')->withCount(['subprojects', 'subprojects as active_subprojects_count' => fn ($w) => $w->where('is_active', true)])->orderBy('name')->orderBy('id');
+        if ($request->filled('id')) {
+            $q->whereKey($request->query('id'));
+        }
         if ($request->filled('search')) {
             $s = $request->search;
             $q->where(fn ($w) => $w->where('name', 'like', "%{$s}%")->orWhere('short_code', 'like', "%{$s}%")->orWhere('location', 'like', "%{$s}%"));

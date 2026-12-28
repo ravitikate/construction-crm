@@ -39,7 +39,14 @@ class AbstractBillController extends Controller
         if ($user->user_type === 'vendor') {
             $q->whereHas('workOrder', fn ($w) => $w->where('vendor_id', $user->vendor_id));
         }
-        if ($request->filled('status')) $q->where('status', $request->status);
+        if ($request->filled('status')) {
+            $statuses = array_filter(array_map('trim', explode(',', (string) $request->status)));
+            if (count($statuses) > 1) {
+                $q->whereIn('status', $statuses);
+            } elseif (count($statuses) === 1) {
+                $q->where('status', $statuses[0]);
+            }
+        }
         if ($request->filled('work_order_id')) $q->where('work_order_id', $request->work_order_id);
         if ($request->filled('project_id')) $q->whereHas('workOrder', fn ($w) => $w->where('project_id', $request->project_id));
         if ($request->filled('subproject_id')) $q->whereHas('workOrder', fn ($w) => $w->where('subproject_id', $request->subproject_id));
@@ -50,10 +57,25 @@ class AbstractBillController extends Controller
         }
 
         if ($this->shouldPaginate($request)) {
+            // Lightweight grouped status counts (respecting project/tower/vendor scope)
+            $countBase = AbstractBill::query()->whereHas('workOrder.project');
+            if ($request->user()->user_type === 'vendor') {
+                $countBase->whereHas('workOrder', fn ($w) => $w->where('vendor_id', $request->user()->vendor_id));
+            }
+            if ($request->filled('work_order_id')) $countBase->where('work_order_id', $request->work_order_id);
+            if ($request->filled('project_id')) $countBase->whereHas('workOrder', fn ($w) => $w->where('project_id', $request->project_id));
+            if ($request->filled('subproject_id')) $countBase->whereHas('workOrder', fn ($w) => $w->where('subproject_id', $request->subproject_id));
+            $statusCounts = $countBase->selectRaw('status, COUNT(*) as c')->groupBy('status')->pluck('c', 'status');
+            $counts = [
+                'pending' => (int) ($statusCounts['draft'] ?? 0) + (int) ($statusCounts['in_approval'] ?? 0),
+                'approved' => (int) ($statusCounts['abstract_approved'] ?? 0) + (int) ($statusCounts['approved'] ?? 0),
+                'rejected' => (int) ($statusCounts['rejected'] ?? 0),
+            ];
+
             $page = $this->paginateQuery($request, $this->withListRowData($q));
             $page->through(fn ($bill) => $this->listRow($bill));
 
-            return response()->json($page);
+            return response()->json(array_merge($page->toArray(), ['counts' => $counts]));
         }
 
         return response()->json($q->get()->map(fn ($b) => $this->listRow($b)));
@@ -74,10 +96,25 @@ class AbstractBillController extends Controller
         }
 
         if ($this->shouldPaginate($request)) {
+            // Lightweight grouped status counts (respecting project/tower/vendor scope)
+            $countBase = AbstractBill::query()->whereHas('workOrder.project');
+            if ($request->user()->user_type === 'vendor') {
+                $countBase->whereHas('workOrder', fn ($w) => $w->where('vendor_id', $request->user()->vendor_id));
+            }
+            if ($request->filled('work_order_id')) $countBase->where('work_order_id', $request->work_order_id);
+            if ($request->filled('project_id')) $countBase->whereHas('workOrder', fn ($w) => $w->where('project_id', $request->project_id));
+            if ($request->filled('subproject_id')) $countBase->whereHas('workOrder', fn ($w) => $w->where('subproject_id', $request->subproject_id));
+            $statusCounts = $countBase->selectRaw('status, COUNT(*) as c')->groupBy('status')->pluck('c', 'status');
+            $counts = [
+                'pending' => (int) ($statusCounts['draft'] ?? 0) + (int) ($statusCounts['in_approval'] ?? 0),
+                'approved' => (int) ($statusCounts['abstract_approved'] ?? 0) + (int) ($statusCounts['approved'] ?? 0),
+                'rejected' => (int) ($statusCounts['rejected'] ?? 0),
+            ];
+
             $page = $this->paginateQuery($request, $this->withListRowData($q));
             $page->through(fn ($bill) => $this->listRow($bill));
 
-            return response()->json($page);
+            return response()->json(array_merge($page->toArray(), ['counts' => $counts]));
         }
 
         return response()->json($q->get()->map(fn ($b) => $this->listRow($b)));
@@ -132,10 +169,25 @@ class AbstractBillController extends Controller
                 ->orWhereHas('workOrder.vendor', fn ($vendor) => $vendor->where('name', 'like', "%{$search}%")));
         }
         if ($this->shouldPaginate($request)) {
+            // Lightweight grouped status counts (respecting project/tower/vendor scope)
+            $countBase = AbstractBill::query()->whereHas('workOrder.project');
+            if ($request->user()->user_type === 'vendor') {
+                $countBase->whereHas('workOrder', fn ($w) => $w->where('vendor_id', $request->user()->vendor_id));
+            }
+            if ($request->filled('work_order_id')) $countBase->where('work_order_id', $request->work_order_id);
+            if ($request->filled('project_id')) $countBase->whereHas('workOrder', fn ($w) => $w->where('project_id', $request->project_id));
+            if ($request->filled('subproject_id')) $countBase->whereHas('workOrder', fn ($w) => $w->where('subproject_id', $request->subproject_id));
+            $statusCounts = $countBase->selectRaw('status, COUNT(*) as c')->groupBy('status')->pluck('c', 'status');
+            $counts = [
+                'pending' => (int) ($statusCounts['draft'] ?? 0) + (int) ($statusCounts['in_approval'] ?? 0),
+                'approved' => (int) ($statusCounts['abstract_approved'] ?? 0) + (int) ($statusCounts['approved'] ?? 0),
+                'rejected' => (int) ($statusCounts['rejected'] ?? 0),
+            ];
+
             $page = $this->paginateQuery($request, $this->withListRowData($q));
             $page->through(fn ($bill) => $this->listRow($bill));
 
-            return response()->json($page);
+            return response()->json(array_merge($page->toArray(), ['counts' => $counts]));
         }
 
         $rows = $q->get()->map(fn ($b) => $this->listRow($b));

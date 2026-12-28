@@ -17,8 +17,17 @@ class SubprojectController extends Controller
     {
         $q = Subproject::with(['project:id,name,short_code,building_type_id', 'members:id,name,email,user_type,role_id', 'members.role:id,name'])
             ->orderBy('name')->orderBy('id');
+        if ($request->filled('id')) {
+            $q->whereKey($request->query('id'));
+        }
         if ($request->filled('project_id')) {
             $q->where('project_id', $request->project_id);
+        }
+        if ($request->filled('building_type_id')) {
+            $buildingTypeId = $request->integer('building_type_id');
+            $q->where(fn ($w) => $w
+                ->where('building_type_id', $buildingTypeId)
+                ->orWhereHas('project', fn ($project) => $project->where('building_type_id', $buildingTypeId)));
         }
         if ($request->filled('search')) {
             $s = $request->search;

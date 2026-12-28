@@ -17,4 +17,22 @@ trait BelongsToTenant
             }
         });
     }
+
+    /**
+     * Allow platform Super Admin to open a specific tenant record by ID
+     * (e.g. clicking "Open →" inside SaaS Control → Company 360°),
+     * while list queries remain strictly scoped to Super Admin's own workspace
+     * and non-Super-Admin users remain strictly isolated to their own tenant.
+     */
+    public function resolveRouteBinding($value, $field = null)
+    {
+        $user = auth()->user();
+        if ($user && method_exists($user, 'isSuperAdmin') && $user->isSuperAdmin()) {
+            return $this->newQueryWithoutScope(TenantScope::class)
+                ->where($field ?? $this->getRouteKeyName(), $value)
+                ->first();
+        }
+
+        return parent::resolveRouteBinding($value, $field);
+    }
 }

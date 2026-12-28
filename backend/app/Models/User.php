@@ -16,9 +16,22 @@ class User extends Authenticatable
     use HasApiTokens, HasFactory, Notifiable;
 
     protected $fillable = [
-        'tenant_id', 'name', 'username', 'email', 'phone', 'password', 'role_id',
+        'tenant_id', 'name', 'username', 'email', 'phone', 'signature_path', 'password', 'role_id',
         'user_type', 'vendor_id', 'client_id', 'billing_company_id', 'is_active', 'can_instance_debit', 'department_id', 'designation_id',
     ];
+
+    protected $appends = ['signature_url'];
+
+    public function getSignatureUrlAttribute(): ?string
+    {
+        if (! $this->signature_path) {
+            return null;
+        }
+        if (str_starts_with($this->signature_path, 'http')) {
+            return $this->signature_path;
+        }
+        return rtrim((string) config('app.url'), '/').'/storage/'.ltrim($this->signature_path, '/');
+    }
 
     protected $hidden = ['password', 'remember_token'];
 

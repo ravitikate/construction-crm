@@ -5,7 +5,7 @@ import Link from 'next/link';
 import AppShell from '@/components/AppShell';
 import Modal from '@/components/Modal';
 import { usePagedTable, useExpandableRows, RowToggle, TableToolbar, TablePager } from '@/components/DataTableControls';
-import { apiDelete, apiGet, apiPost, apiPut } from '@/lib/api';
+import { apiDelete, apiGet, apiPost, apiPostForm, apiPut } from '@/lib/api';
 import { useToast, errMsg } from '@/components/Toast';
 import { confirmAction } from '@/lib/sweet-alert';
 import { inr, fmtDate, fmtDateTime } from '@/lib/format';
@@ -99,9 +99,32 @@ export default function SaasConsolePage() {
     if (!tenantModal.company_name?.trim()) { toast('Enter company name', 'err'); return; }
     setBusy(true);
     try {
-      const payload = { ...tenantModal, plan_id: tenantModal.plan_id || null };
-      if (tenantModal.id) await apiPut(`/saas/tenants/${tenantModal.id}`, payload);
-      else await apiPost('/saas/tenants', payload);
+      if (tenantModal.logoFile) {
+        const fd = new FormData();
+        Object.entries(tenantModal).forEach(([k, v]) => {
+          if (['logoFile', 'logoPreview', 'logo_url', 'plan', 'users_count', 'projects_count', 'invoices_count'].includes(k)) return;
+          if (k === 'modules_override') {
+            Object.entries(v || {}).forEach(([mk, mv]) => fd.append(`modules_override[${mk}]`, mv ? '1' : '0'));
+            return;
+          }
+          if (v === null || v === undefined || v === '') return;
+          fd.append(k, String(v));
+        });
+        fd.append('logo', tenantModal.logoFile);
+        if (tenantModal.id) {
+          fd.append('_method', 'PUT');
+          await apiPostForm(`/saas/tenants/${tenantModal.id}`, fd);
+        } else {
+          await apiPostForm('/saas/tenants', fd);
+        }
+      } else {
+        const payload = { ...tenantModal, plan_id: tenantModal.plan_id || null };
+        delete payload.logoFile;
+        delete payload.logoPreview;
+        delete payload.logo_url;
+        if (tenantModal.id) await apiPut(`/saas/tenants/${tenantModal.id}`, payload);
+        else await apiPost('/saas/tenants', payload);
+      }
       toast(tenantModal.id ? 'Company updated' : 'Company created');
       setTenantModal(null);
       await load();
@@ -1042,6 +1065,32 @@ export default function SaasConsolePage() {
         >
           <div className="form-grid">
             <div className="field span-2"><label>Company Name *</label><input className="input" value={tenantModal.company_name} onChange={(e) => setTenantModal({ ...tenantModal, company_name: e.target.value })} /></div>
+            <div className="field span-2">
+              <label>Company Logo (used on dashboard &amp; Top Sheet watermark)</label>
+              <div className="flex" style={{ gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+                <input
+                  className="input sm"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                  style={{ flex: '1 1 200px' }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] || null;
+                    setTenantModal((prev) => ({
+                      ...prev,
+                      logoFile: file,
+                      logoPreview: file ? URL.createObjectURL(file) : null,
+                    }));
+                  }}
+                />
+                {(tenantModal.logoPreview || tenantModal.logo_url) && (
+                  <img
+                    src={tenantModal.logoPreview || tenantModal.logo_url}
+                    alt="Company logo preview"
+                    style={{ height: 42, maxWidth: 140, objectFit: 'contain', background: '#fff', padding: 4, borderRadius: 6, border: '1px solid var(--border)' }}
+                  />
+                )}
+              </div>
+            </div>
             <div className="field"><label>Owner Name</label><input className="input" value={tenantModal.owner_name || ''} onChange={(e) => setTenantModal({ ...tenantModal, owner_name: e.target.value })} /></div>
             <div className="field"><label>Owner Email (Login Username)</label><input className="input" type="email" value={tenantModal.owner_email || ''} onChange={(e) => setTenantModal({ ...tenantModal, owner_email: e.target.value })} placeholder="owner@company.com" /></div>
             <div className="field"><label>{tenantModal.id ? 'Reset Login Password (optional)' : 'Login Password'}</label><input className="input" type="password" value={tenantModal.owner_password || ''} onChange={(e) => setTenantModal({ ...tenantModal, owner_password: e.target.value })} placeholder={tenantModal.id ? 'Leave blank to keep current' : 'Min 6 characters'} /></div>

@@ -5,7 +5,7 @@ import { Fragment, useEffect, useState, useCallback } from 'react';
 import AppShell from '@/components/AppShell';
 import PaginationControls from '@/components/PaginationControls';
 import Modal from '@/components/Modal';
-import { apiGet, apiPost, apiPut, apiDelete } from '@/lib/api';
+import { apiGet, apiPost, apiPostForm, apiPut, apiDelete } from '@/lib/api';
 import { useAuth, hasPerm } from '@/lib/auth';
 import { useToast, errMsg } from '@/components/Toast';
 import { confirmAction, promptText } from '@/lib/sweet-alert';
@@ -23,6 +23,7 @@ export default function MembersPage() {
   const [roles, setRoles] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [designations, setDesignations] = useState([]);
+  const [orgLoaded, setOrgLoaded] = useState(false);
   const [orgModal, setOrgModal] = useState(false);
   const [newDepartment, setNewDepartment] = useState('');
   const [newDesignation, setNewDesignation] = useState('');
@@ -35,13 +36,20 @@ export default function MembersPage() {
 
   const can = (a) => hasPerm(user, 'members', a);
 
-  const loadOrg = useCallback(async () => {
+  const loadOrg = useCallback(async (force = false) => {
+    if (orgLoaded && !force) return;
     try {
-      const [d, g] = await Promise.all([apiGet('/departments'), apiGet('/designations')]);
+      const [r, d, g] = await Promise.all([
+        apiGet('/roles?compact=1', { silent: true, fresh: force }),
+        apiGet('/departments', { silent: true, fresh: force }),
+        apiGet('/designations', { silent: true, fresh: force }),
+      ]);
+      setRoles(r);
       setDepartments(d);
       setDesignations(g);
+      setOrgLoaded(true);
     } catch (e) { toast(errMsg(e), 'err'); }
-  }, [toast]);
+  }, [orgLoaded, toast]);
 
   const load = useCallback(async () => {
     try {
@@ -55,20 +63,39 @@ export default function MembersPage() {
   }, [page, search, toast, typeFilter]);
 
   useEffect(() => { load(); }, [load]);
+  // Lazy-load roles/departments/designations only when a modal opens (keeps /members instant).
   useEffect(() => {
-    Promise.all([apiGet('/roles'), apiGet('/departments'), apiGet('/designations')])
-      .then(([r, d, g]) => { setRoles(r); setDepartments(d); setDesignations(g); })
-      .catch((e) => toast(errMsg(e), 'err'));
-  }, [toast]);
+    if (modal || orgModal) loadOrg(false);
+  }, [modal, orgModal, loadOrg]);
 
   const save = async () => {
     setBusy(true);
     try {
-      const payload = { ...modal };
-      if (modal.id) { if (!payload.password) delete payload.password; await apiPut(`/users/${modal.id}`, payload); }
-      else await apiPost('/users', payload);
+      if (modal.signatureFile) {
+        const fd = new FormData();
+        Object.entries(modal).forEach(([k, v]) => {
+          if (['signatureFile', 'signaturePreview', 'signature_url', 'role', 'department', 'designation', 'vendor', 'client'].includes(k)) return;
+          if (k === 'password' && modal.id && !v) return;
+          if (v === null || v === undefined || v === '') return;
+          fd.append(k, typeof v === 'boolean' ? (v ? '1' : '0') : String(v));
+        });
+        fd.append('signature', modal.signatureFile);
+        if (modal.id) {
+          fd.append('_method', 'PUT');
+          await apiPostForm(`/users/${modal.id}`, fd);
+        } else {
+          await apiPostForm('/users', fd);
+        }
+      } else {
+        const payload = { ...modal };
+        delete payload.signatureFile;
+        delete payload.signaturePreview;
+        delete payload.signature_url;
+        if (modal.id) { if (!payload.password) delete payload.password; await apiPut(`/users/${modal.id}`, payload); }
+        else await apiPost('/users', payload);
+      }
       toast(modal.id ? 'Member updated' : 'Member created');
-      setModal(null); await Promise.all([load(), loadOrg()]);
+      setModal(null); await Promise.all([load(), loadOrg(true)]);
     } catch (e) { toast(errMsg(e), 'err'); } finally { setBusy(false); }
   };
 
@@ -115,7 +142,7 @@ export default function MembersPage() {
 
   const del = async (u) => {
     if (!(await confirmAction(`Delete ${u.name}? Their login will stop working.`, { confirmText: 'Delete', danger: true }))) return;
-    try { await apiDelete(`/users/${u.id}`); toast('Deleted'); await Promise.all([load(), loadOrg()]); } catch (e) { toast(errMsg(e), 'err'); }
+    try { await apiDelete(`/users/${u.id}`); toast('Deleted'); await Promise.all([load(), loadOrg(true)]); } catch (e) { toast(errMsg(e), 'err'); }
   };
 
   return (
@@ -292,6 +319,33 @@ export default function MembersPage() {
             <div className="field"><label>Phone (for SMS / WhatsApp)</label><input className="input" value={modal.phone || ''} onChange={(e) => setModal({ ...modal, phone: e.target.value })} /></div>
             <div className="field"><label>Username *</label><input className="input" value={modal.username || ''} onChange={(e) => setModal({ ...modal, username: e.target.value })} /></div>
             <div className="field"><label>{modal.id ? 'New password (leave blank to keep)' : 'Password *'}</label><input className="input" type="password" value={modal.password || ''} onChange={(e) => setModal({ ...modal, password: e.target.value })} /></div>
+            <div className="field span-2">
+              <label>Signature Image (used on Top Sheet approval)</label>
+              <div className="flex" style={{ gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+                <input
+                  className="input sm"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  style={{ flex: '1 1 200px' }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] || null;
+                    setModal((prev) => ({
+                      ...prev,
+                      signatureFile: file,
+                      signaturePreview: file ? URL.createObjectURL(file) : null,
+                    }));
+                  }}
+                />
+                {(modal.signaturePreview || modal.signature_url) && (
+                  <img
+                    src={modal.signaturePreview || modal.signature_url}
+                    alt="Member signature preview"
+                    style={{ height: 42, maxWidth: 140, objectFit: 'contain', background: '#fff', padding: 4, borderRadius: 6, border: '1px solid var(--border)' }}
+                  />
+                )}
+              </div>
+              <div className="hint">Transparent PNG recommended (max 2 MB). Appears automatically in the Top Sheet Checked By row when this member approves.</div>
+            </div>
             {modal.id && modal.user_type !== 'vendor' && (
               <div className="field"><label>Instance debit privilege</label>
                 <SearchableSelect className="input" value={modal.can_instance_debit ? '1' : '0'} onChange={(e) => setModal({ ...modal, can_instance_debit: e.target.value === '1' })}>

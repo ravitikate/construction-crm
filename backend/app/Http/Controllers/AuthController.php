@@ -63,6 +63,8 @@ class AuthController extends Controller
             'user_type' => $user->user_type,
             'tenant_id' => $user->tenant_id,
             'tenant_name' => $user->tenant?->company_name,
+            'tenant_logo_url' => $user->tenant?->logo_url,
+            'signature_url' => $user->signature_url,
             'is_super_admin' => $user->isSuperAdmin(),
             'is_admin' => $user->isAdmin(),
             'can_instance_debit' => (bool) $user->can_instance_debit,

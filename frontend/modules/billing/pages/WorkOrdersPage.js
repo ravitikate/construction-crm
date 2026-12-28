@@ -78,6 +78,20 @@ export default function WorkOrdersPage({ embedded = false, defaultProjectId = ''
 
   useEffect(() => { load(); }, [load]);
 
+  // Support deep-link /work-orders?edit=<id> from Work Order Detail page
+  const editLinkHandled = useRef(false);
+  useEffect(() => {
+    if (embedded || editLinkHandled.current || typeof window === 'undefined') return;
+    const editId = new URLSearchParams(window.location.search).get('edit');
+    if (!editId) return;
+    editLinkHandled.current = true;
+    apiGet(`/work-orders/${editId}`)
+      .then((wo) => {
+        if (wo?.id && wo.status !== 'closed') openEdit(wo);
+      })
+      .catch((e) => toast(errMsg(e), 'err'));
+  }, [embedded]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const loadFormOptions = async () => {
     const [vendorResult, clientResult, companyResult, projectResult] = await Promise.all([
       apiGet('/vendors?page=1&per_page=100'),
@@ -155,7 +169,9 @@ export default function WorkOrdersPage({ embedded = false, defaultProjectId = ''
       client_id: p0ClientId, billing_company_id: p0Company?.id || '', vendor_id: formOptions.vendors[0]?.id || '',
       category: 'contractor', category_type: 'material_labour', reference_number: '',
       order_date: new Date().toISOString().slice(0, 10), expected_date: '',
-      min_billing_limit: 0, billing_cycle: 'Monthly', payment_duration: '45 days',
+      min_billing_limit: 0,
+      billing_cycle: options.billing_cycle?.[0]?.label || '',
+      payment_duration: options.payment_cycle?.[0]?.label || '',
       file: null, fileNote: '', fileError: '', items: [{ ...emptyItem() }],
     });
   };
@@ -175,8 +191,8 @@ export default function WorkOrdersPage({ embedded = false, defaultProjectId = ''
       category: wo.category || 'contractor', category_type: wo.category_type || 'material_labour',
       reference_number: wo.reference_number || '',
       order_date: (wo.order_date || '').slice(0, 10), expected_date: (wo.expected_date || '').slice(0, 10),
-      min_billing_limit: wo.min_billing_limit ?? 0, billing_cycle: wo.billing_cycle || 'Monthly',
-      payment_duration: wo.payment_duration || '45 days',
+      min_billing_limit: wo.min_billing_limit ?? 0, billing_cycle: wo.billing_cycle || '',
+      payment_duration: wo.payment_duration || '',
       file: null, fileNote: '', fileError: '',
       items: (wo.items || []).map((it) => ({
         wbs_code: it.wbs_code || '', description: it.description || '', unit: it.unit || '',
@@ -418,7 +434,7 @@ export default function WorkOrdersPage({ embedded = false, defaultProjectId = ''
         <div className="actions">
           <input className="input" style={{ width: 220 }} placeholder="Search order no. / vendor…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
           <SearchableSelect className="input" style={{ width: 130 }} value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
-            <option value="">All status</option><option value="validated">{isVendor ? 'Approved' : 'Validated'}</option><option value="closed">Closed</option>{!isVendor && <option value="draft">Draft</option>}
+            <option value="">All status</option><option value="validated">{isVendor ? 'Approved' : 'Validated'}</option><option value="rejected">Rejected</option><option value="closed">Closed</option>{!isVendor && <option value="draft">Draft</option>}
           </SearchableSelect>
           {!embedded && <Link className="btn" href="/settings/wbs?tab=wbs">Heads & WBS</Link>}
           {!readOnly && can('create') && <button className="btn primary" onClick={openCreate}>+ Add Order</button>}
@@ -427,19 +443,25 @@ export default function WorkOrdersPage({ embedded = false, defaultProjectId = ''
 
       <div className="card">
         <div className="table-wrap">
+          {(() => {
+            const showProjectCol = !embedded;
+            const showSubprojectCol = !defaultSubprojectId;
+            const showWideCols = !embedded;
+            const colCount = (showWideCols ? 8 : 5) + (showProjectCol ? 1 : 0) + (showSubprojectCol ? 1 : 0);
+            return (
           <table className="tbl responsive-tbl">
             <thead>
               <tr>
-                <th>Order Number</th>
-                <th className="col-extra">Project</th>
-                <th className="col-extra">Sub Project</th>
-                <th className="col-extra">Vendor</th>
-                <th className="col-extra">Order Date</th>
-                <th className="col-extra">Expected</th>
-                <th className="num">Total Amount</th>
-                <th className="col-extra">Type</th>
-                <th className="col-extra">Status</th>
-                <th className="col-extra" style={{ width: 140 }}></th>
+                <th style={{ whiteSpace: 'nowrap' }}>Order Number</th>
+                {showProjectCol && <th className="col-extra" style={{ whiteSpace: 'nowrap' }}>Project</th>}
+                {showSubprojectCol && <th className="col-extra" style={{ whiteSpace: 'nowrap' }}>Tower</th>}
+                <th className="col-extra" style={{ whiteSpace: 'nowrap' }}>Vendor</th>
+                {showWideCols && <th className="col-extra" style={{ whiteSpace: 'nowrap' }}>Order Date</th>}
+                {showWideCols && <th className="col-extra" style={{ whiteSpace: 'nowrap' }}>Expected</th>}
+                <th className="num" style={{ whiteSpace: 'nowrap' }}>Total Amount</th>
+                {showWideCols && <th className="col-extra" style={{ whiteSpace: 'nowrap' }}>Type</th>}
+                <th className="col-extra" style={{ whiteSpace: 'nowrap' }}>Status</th>
+                <th className="col-extra" style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -447,11 +469,13 @@ export default function WorkOrdersPage({ embedded = false, defaultProjectId = ''
                 const open = rowExp.isOpen(w.id);
                 const statusBadge = w.status === 'validated'
                   ? <span className="pill green">{isVendor ? 'Approved' : 'Validated'}</span>
-                  : w.status === 'closed'
-                    ? <span className="pill gray">Closed</span>
-                    : <span className="pill amber">Draft</span>;
+                  : w.status === 'rejected'
+                    ? <span className="pill red">Rejected</span>
+                    : w.status === 'closed'
+                      ? <span className="pill gray">Closed</span>
+                      : <span className="pill amber">Draft</span>;
                 const actions = (
-                  <div className="flex" style={{ gap: 5, flexWrap: 'wrap' }}>
+                  <div className="flex" style={{ gap: 5, flexWrap: 'nowrap', justifyContent: 'flex-end' }}>
                     <button className="btn xs icon-action" aria-label="Download work order PDF" title="Print / download PDF" onClick={() => window.open(`/work-orders/${w.id}?print=1`, '_blank')}><IcDownload /></button>
                     {!readOnly && !isVendor && can('edit') && <button className="btn xs icon-action" aria-label="Edit work order" title="Edit work order" onClick={() => openEdit(w)}><IcEdit /></button>}
                     {!readOnly && !isVendor && can('validate') && w.status === 'draft' && <button className="btn xs green icon-action" aria-label="Validate work order" title="Validate work order" onClick={() => setStatus(w, 'validated')}><IcCheckCircle /></button>}
@@ -461,28 +485,35 @@ export default function WorkOrdersPage({ embedded = false, defaultProjectId = ''
                 return (
                   <Fragment key={w.id}>
                     <tr className={open ? 'row-expanded' : undefined}>
-                      <td className="strong mono" style={{ fontSize: 12.5 }}>
+                      <td className="strong mono" style={{ fontSize: 12 }}>
                         <div className="row-primary-cell">
                           <RowToggle open={open} onClick={() => rowExp.toggle(w.id)} label={w.order_number} />
-                          <Link className="hl-link mono row-primary-link" href={`/work-orders/${w.id}`} title="Open work order details">{w.order_number}</Link>
+                          <div style={{ minWidth: 0 }}>
+                            <Link className="hl-link mono row-primary-link wo-order-num-link" href={`/work-orders/${w.id}`} title="Open work order details">{w.order_number}</Link>
+                            {!showWideCols && (
+                              <div className="muted" style={{ fontSize: 11, fontFamily: 'inherit', fontWeight: 400, marginTop: 2 }}>
+                                {fmtDate(w.order_date)}{w.expected_date ? ` → ${fmtDate(w.expected_date)}` : ''} • {CAT_TYPES[w.category_type]}
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </td>
-                      <td className="col-extra"><EntityDetailsLink entity="project" className="hl-link" href={`/projects/${w.project?.id}`}>{w.project?.name}</EntityDetailsLink></td>
-                      <td className="col-extra">{w.subproject?.id ? <EntityDetailsLink entity="subproject" className="hl-link" href={`/subprojects/${w.subproject.id}`}>{w.subproject.name}</EntityDetailsLink> : '—'}</td>
-                      <td className="col-extra">{w.vendor?.name}</td>
-                      <td className="col-extra">{fmtDate(w.order_date)}</td>
-                      <td className="col-extra">{fmtDate(w.expected_date)}</td>
-                      <td className="num strong">{inr(w.total_amount)}</td>
-                      <td className="col-extra"><span className="pill gray">{CAT_TYPES[w.category_type]}</span></td>
-                      <td className="col-extra">{statusBadge}</td>
-                      <td className="col-extra">{actions}</td>
+                      {showProjectCol && <td className="col-extra" style={{ whiteSpace: 'nowrap' }}><EntityDetailsLink entity="project" className="hl-link" href={`/projects/${w.project?.id}`}>{w.project?.name}</EntityDetailsLink></td>}
+                      {showSubprojectCol && <td className="col-extra" style={{ whiteSpace: 'nowrap' }}>{w.subproject?.id ? <EntityDetailsLink entity="subproject" className="hl-link" href={`/subprojects/${w.subproject.id}`}>{w.subproject.name}</EntityDetailsLink> : '—'}</td>}
+                      <td className="col-extra" style={{ whiteSpace: 'nowrap' }}>{w.vendor?.name}</td>
+                      {showWideCols && <td className="col-extra" style={{ whiteSpace: 'nowrap' }}>{fmtDate(w.order_date)}</td>}
+                      {showWideCols && <td className="col-extra" style={{ whiteSpace: 'nowrap' }}>{fmtDate(w.expected_date)}</td>}
+                      <td className="num strong" style={{ whiteSpace: 'nowrap' }}>{inr(w.total_amount)}</td>
+                      {showWideCols && <td className="col-extra" style={{ whiteSpace: 'nowrap' }}><span className="pill gray">{CAT_TYPES[w.category_type]}</span></td>}
+                      <td className="col-extra" style={{ whiteSpace: 'nowrap' }}>{statusBadge}</td>
+                      <td className="col-extra" style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>{actions}</td>
                     </tr>
                     {open && (
                       <tr className="row-detail">
-                        <td colSpan={10}>
+                        <td colSpan={colCount}>
                           <div className="row-detail-grid">
-                            <div className="row-detail-item"><span>Project</span><b><EntityDetailsLink entity="project" className="hl-link" href={`/projects/${w.project?.id}`}>{w.project?.name}</EntityDetailsLink></b></div>
-                            <div className="row-detail-item"><span>Sub Project</span><b>{w.subproject?.id ? <EntityDetailsLink entity="subproject" className="hl-link" href={`/subprojects/${w.subproject.id}`}>{w.subproject.name}</EntityDetailsLink> : '—'}</b></div>
+                            {showProjectCol && <div className="row-detail-item"><span>Project</span><b><EntityDetailsLink entity="project" className="hl-link" href={`/projects/${w.project?.id}`}>{w.project?.name}</EntityDetailsLink></b></div>}
+                            {showSubprojectCol && <div className="row-detail-item"><span>Tower</span><b>{w.subproject?.id ? <EntityDetailsLink entity="subproject" className="hl-link" href={`/subprojects/${w.subproject.id}`}>{w.subproject.name}</EntityDetailsLink> : '—'}</b></div>}
                             <div className="row-detail-item"><span>Vendor</span><b>{w.vendor?.name || '—'}</b></div>
                             <div className="row-detail-item"><span>Order Date</span><b>{fmtDate(w.order_date)}</b></div>
                             <div className="row-detail-item"><span>Expected</span><b>{fmtDate(w.expected_date)}</b></div>
@@ -496,9 +527,11 @@ export default function WorkOrdersPage({ embedded = false, defaultProjectId = ''
                   </Fragment>
                 );
               })}
-              {orders.length === 0 && <tr><td colSpan={10}><div className="empty"><div className="big">📋</div>No work orders found</div></td></tr>}
+              {orders.length === 0 && <tr><td colSpan={colCount}><div className="empty"><div className="big">📋</div>No work orders found</div></td></tr>}
             </tbody>
           </table>
+            );
+          })()}
         </div>
         <PaginationControls meta={meta} itemCount={orders.length} onPageChange={setPage} />
       </div>
@@ -595,14 +628,26 @@ export default function WorkOrdersPage({ embedded = false, defaultProjectId = ''
             <div className="field"><label>Expected Date</label><input className="input" type="date" value={modal.expected_date} onChange={(e) => setModal({ ...modal, expected_date: e.target.value })} /></div>
             <div className="field"><label>Minimum Billing Limit (₹)</label><input className="input" type="number" value={modal.min_billing_limit} onChange={(e) => setModal({ ...modal, min_billing_limit: e.target.value })} /></div>
             <div className="field"><label>Billing Cycle</label>
-              <SearchableSelect className="input" value={modal.billing_cycle} onChange={(e) => setModal({ ...modal, billing_cycle: e.target.value })}>
-                <option>Monthly</option><option>Fortnightly</option><option>Quarterly</option><option>On Completion</option>
-              </SearchableSelect>
+              <AddableSelect
+                value={modal.billing_cycle || ''}
+                valueKey="label"
+                options={options.billing_cycle || []}
+                addType="billing_cycle"
+                addTitle="Add billing cycle"
+                placeholder="— Select billing cycle —"
+                onChange={(v) => setModal({ ...modal, billing_cycle: v })}
+              />
             </div>
             <div className="field"><label>Payment Duration</label>
-              <SearchableSelect className="input" value={modal.payment_duration} onChange={(e) => setModal({ ...modal, payment_duration: e.target.value })}>
-                <option>15 days</option><option>30 days</option><option>45 days</option><option>60 days</option><option>90 days</option>
-              </SearchableSelect>
+              <AddableSelect
+                value={modal.payment_duration || ''}
+                valueKey="label"
+                options={options.payment_cycle || []}
+                addType="payment_cycle"
+                addTitle="Add payment cycle"
+                placeholder="— Select payment duration —"
+                onChange={(v) => setModal({ ...modal, payment_duration: v })}
+              />
             </div>
           </div>
 

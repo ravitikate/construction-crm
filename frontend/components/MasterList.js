@@ -141,8 +141,8 @@ export default function MasterList({ type, label, hint, one, kind = 'text' }) {
                       <button type="button" role="switch" aria-checked={it.is_active} aria-label={`Show ${it.label} in dropdowns`} title={it.is_active ? 'Hide from dropdowns' : 'Show in dropdowns'}
                         className={`switch sm ${it.is_active ? 'on' : ''}`} style={{ display: 'block' }} disabled={busy} onClick={() => toggle(it)}><span className="knob" /></button>
                     </td>
-                    <td>
-                      <div className="flex" style={{ gap: 5, justifyContent: 'flex-end' }}>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <div className="flex" style={{ gap: 4, justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
                         {editing ? (
                           <>
                             <button type="button" className="btn xs primary icon-action" disabled={busy || !ready(edit)} aria-label="Save" title="Save" onClick={saveEdit}><IcCheck /></button>

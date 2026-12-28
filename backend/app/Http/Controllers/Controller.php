@@ -9,7 +9,8 @@ abstract class Controller
 {
     protected function shouldPaginate(Request $request): bool
     {
-        return $request->hasAny(['page', 'per_page']);
+        // Never serialize an unbounded table into a list response.
+        return true;
     }
 
     protected function paginateQuery(Request $request, $query, int $defaultPerPage = 50)

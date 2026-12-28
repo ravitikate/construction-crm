@@ -38,6 +38,9 @@ Route::middleware(['api', 'auth:sanctum', 'module:settings'])->prefix('api')->gr
     Route::post('/settings/branding/favicon', [BrandingController::class, 'uploadFavicon'])->middleware('permission:permissions.manage|masters.manage');
     Route::delete('/settings/branding/favicon', [BrandingController::class, 'resetFavicon'])->middleware('permission:permissions.manage|masters.manage');
 
+    Route::get('/settings/topsheet', [SettingController::class, 'topsheetSettings']);
+    Route::put('/settings/topsheet', [SettingController::class, 'updateTopsheetSettings'])->middleware('permission:permissions.manage|masters.manage|branding.manage|display_settings.manage');
+
     Route::get('/settings/options', [SettingController::class, 'options']);
     Route::get('/settings/options/{type}', [SettingController::class, 'byType'])->middleware('permission:permissions.manage|masters.manage');
     Route::post('/settings/options', [SettingController::class, 'store'])->middleware('permission:permissions.manage|masters.manage|projects.create|projects.edit|work_orders.create|work_orders.edit|budgets.create|budgets.edit|purchase_orders.create|purchase_orders.edit');

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import AppShell from '@/components/AppShell';
 import Modal from '@/components/Modal';
+import PaginationControls from '@/components/PaginationControls';
 import { apiDelete, apiGet, apiPost, apiPut } from '@/lib/api';
 import { useAuth, hasPerm } from '@/lib/auth';
 import { useToast, errMsg } from '@/components/Toast';
@@ -20,17 +21,21 @@ export default function ProductsPage() {
   const canEdit = !!(user?.is_admin || hasPerm(user, 'products', 'edit'));
   const canDelete = !!(user?.is_admin || hasPerm(user, 'products', 'delete'));
   const [items, setItems] = useState([]);
+  const [meta, setMeta] = useState(null);
+  const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [modal, setModal] = useState(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const qs = search ? `?search=${encodeURIComponent(search)}` : '';
-      const res = await apiGet(`/products${qs}`);
-      setItems(Array.isArray(res) ? res : (res?.data || []));
+      const params = new URLSearchParams({ page: String(page) });
+      if (search) params.set('search', search);
+      const res = await apiGet(`/products?${params}`);
+      setItems(res.data || []);
+      setMeta(res);
     } catch (e) { toast(errMsg(e), 'err'); }
-  }, [search, toast]);
+  }, [page, search, toast]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -68,7 +73,7 @@ export default function ProductsPage() {
           <span className="sub">Shared materials and items used across Bidding and Purchase Orders</span>
         </div>
         <div className="actions">
-          <input className="input" style={{ width: 220 }} placeholder="Search products…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input className="input" style={{ width: 220 }} placeholder="Search products…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
           {canCreate && <button className="btn primary" onClick={() => setModal({ ...EMPTY })}>+ New Product</button>}
         </div>
       </div>
@@ -101,6 +106,7 @@ export default function ProductsPage() {
             </tbody>
           </table>
         </div>
+        <PaginationControls meta={meta} itemCount={items.length} onPageChange={setPage} />
       </div>
 
       {modal && (

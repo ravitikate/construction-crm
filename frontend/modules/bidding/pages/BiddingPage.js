@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import AppShell from '@/components/AppShell';
 import Modal from '@/components/Modal';
 import SearchableSelect from '@/components/SearchableSelect';
+import PaginationControls from '@/components/PaginationControls';
 import { apiDelete, apiGet, apiPost, apiPut } from '@/lib/api';
 import { useToast, errMsg } from '@/components/Toast';
 import { confirmAction } from '@/lib/sweet-alert';
@@ -19,24 +20,30 @@ export default function BiddingPage() {
   const [subs, setSubs] = useState([]);
   const [vendors, setVendors] = useState([]);
   const [products, setProducts] = useState([]);
+  const [meta, setMeta] = useState(null);
+  const [counts, setCounts] = useState({ total: 0, submitted: 0, won: 0, lost: 0 });
+  const [page, setPage] = useState(1);
   const [modal, setModal] = useState(null);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState('all');
 
   const load = useCallback(async () => {
     try {
+      const params = new URLSearchParams({ page: String(page), bucket: tab });
       const [b, p, v, pr] = await Promise.all([
-        apiGet('/bids'),
+        apiGet(`/bids?${params}`),
         apiGet('/projects?page=1&per_page=100'),
         apiGet('/vendors?page=1&per_page=100'),
-        apiGet('/products?active=1').catch(() => []),
+        apiGet('/products?active=1&page=1&per_page=100').catch(() => []),
       ]);
-      setBids(Array.isArray(b) ? b : (b?.data || []));
+      setBids(b.data || []);
+      setMeta(b);
+      setCounts(b.counts || { total: 0, submitted: 0, won: 0, lost: 0 });
       setProjects(Array.isArray(p) ? p : (p?.data || []));
       setVendors(Array.isArray(v) ? v : (v?.data || []));
       setProducts(Array.isArray(pr) ? pr : (pr?.data || []));
     } catch (e) { toast(errMsg(e), 'err'); }
-  }, [toast]);
+  }, [page, tab, toast]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -106,15 +113,15 @@ export default function BiddingPage() {
           ['next', 'Next (Upcoming)'],
           ['old', 'Old (Won / Lost)'],
         ].map(([k, label]) => (
-          <button key={k} type="button" className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{label}</button>
+          <button key={k} type="button" className={tab === k ? 'on' : ''} onClick={() => { setTab(k); setPage(1); }}>{label}</button>
         ))}
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, marginBottom: 14 }}>
-        <div className="card card-pad"><div className="muted" style={{ fontSize: 12 }}>Total Bids</div><div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>{bids.length}</div></div>
-        <div className="card card-pad"><div className="muted" style={{ fontSize: 12 }}>Submitted</div><div style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: 'var(--primary)' }}>{bids.filter((x) => x.status === 'submitted').length}</div></div>
-        <div className="card card-pad"><div className="muted" style={{ fontSize: 12 }}>Won (Result)</div><div style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: 'var(--green)' }}>{bids.filter((x) => x.status === 'won').length}</div></div>
-        <div className="card card-pad"><div className="muted" style={{ fontSize: 12 }}>Lost</div><div style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: 'var(--danger, #ef4444)' }}>{bids.filter((x) => x.status === 'lost').length}</div></div>
+        <div className="card card-pad"><div className="muted" style={{ fontSize: 12 }}>Total Bids</div><div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>{counts.total}</div></div>
+        <div className="card card-pad"><div className="muted" style={{ fontSize: 12 }}>Submitted</div><div style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: 'var(--primary)' }}>{counts.submitted}</div></div>
+        <div className="card card-pad"><div className="muted" style={{ fontSize: 12 }}>Won (Result)</div><div style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: 'var(--green)' }}>{counts.won}</div></div>
+        <div className="card card-pad"><div className="muted" style={{ fontSize: 12 }}>Lost</div><div style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: 'var(--danger, #ef4444)' }}>{counts.lost}</div></div>
       </div>
 
       <div className="card">
@@ -124,18 +131,12 @@ export default function BiddingPage() {
               <tr><th>Title</th><th>Ref #</th><th>Project</th><th>Vendor</th><th>Due Date</th><th className="num">Quoted Amount (₹)</th><th>Status</th><th style={{ width: 90 }} /></tr>
             </thead>
             <tbody>
-              {bids.filter((b) => {
-                if (tab === 'new') return b.status === 'draft';
-                if (tab === 'live') return b.status === 'submitted';
-                if (tab === 'next') return b.due_date && String(b.due_date).slice(0, 10) > new Date().toISOString().slice(0, 10) && !['won', 'lost'].includes(b.status);
-                if (tab === 'old') return ['won', 'lost'].includes(b.status);
-                return true;
-              }).map((b) => (
+              {bids.map((b) => (
                 <tr key={b.id}>
                   <td className="strong">{b.title}</td>
                   <td className="mono muted">{b.reference_number || '—'}</td>
-                  <td>{pName(b.project_id)}</td>
-                  <td>{vName(b.vendor_id)}</td>
+                  <td>{b.project?.name || pName(b.project_id)}</td>
+                  <td>{b.vendor?.name || vName(b.vendor_id)}</td>
                   <td>{b.due_date ? String(b.due_date).slice(0, 10) : '—'}</td>
                   <td className="num">{b.quoted_amount !== null && b.quoted_amount !== undefined ? Number(b.quoted_amount).toLocaleString('en-IN') : '—'}</td>
                   <td><span className={`pill ${STATUS_BADGE[b.status] || 'gray'}`}>{b.status || 'draft'}</span></td>
@@ -152,6 +153,7 @@ export default function BiddingPage() {
             </tbody>
           </table>
         </div>
+        <PaginationControls meta={meta} itemCount={bids.length} onPageChange={setPage} />
       </div>
 
       {modal && (

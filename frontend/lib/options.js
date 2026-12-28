@@ -15,6 +15,14 @@ const listeners = new Set();
 
 function emit() { listeners.forEach((l) => l(cache)); }
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('buildbill:auth-change', () => {
+    cache = null;
+    inflight = null;
+    emit();
+  });
+}
+
 export async function loadOptions(force = false) {
   if (cache && !force) return cache;
   if (inflight && !force) return inflight;

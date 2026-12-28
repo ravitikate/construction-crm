@@ -20,9 +20,15 @@ class TenantScope implements Scope
         }
 
         // Super Admin works inside their own workspace (tenant #1) on regular pages.
-        // To inspect any other company's data, use SaaS Control (/saas/companies/{id}),
-        // which explicitly queries with withoutGlobalScopes().
+        // When explicitly inspecting a SaaS company, Super Admin may pass
+        // X-Tenant-Id header (never honored for non-Super-Admin users).
         $tenantId = $user->tenant_id ?? 1;
+        if (method_exists($user, 'isSuperAdmin') && $user->isSuperAdmin()) {
+            $override = request()?->header('X-Tenant-Id');
+            if ($override && ctype_digit((string) $override) && (int) $override > 0) {
+                $tenantId = (int) $override;
+            }
+        }
         $builder->where($model->getTable().'.tenant_id', $tenantId);
     }
 }

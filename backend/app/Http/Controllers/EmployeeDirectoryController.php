@@ -6,12 +6,20 @@ use App\Models\Department;
 use App\Models\Designation;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class EmployeeDirectoryController extends Controller
 {
-    public function departments()
+    private function currentTenantId(Request $request): int
     {
-        $counts = User::whereNotNull('department_id')
+        return (int) ($request->user()?->tenant_id ?? 1);
+    }
+
+    public function departments(Request $request)
+    {
+        $tid = $this->currentTenantId($request);
+        $counts = User::where('tenant_id', $tid)
+            ->whereNotNull('department_id')
             ->selectRaw('department_id, COUNT(*) as cnt')
             ->groupBy('department_id')
             ->pluck('cnt', 'department_id');
@@ -25,9 +33,11 @@ class EmployeeDirectoryController extends Controller
             });
     }
 
-    public function designations()
+    public function designations(Request $request)
     {
-        $counts = User::whereNotNull('designation_id')
+        $tid = $this->currentTenantId($request);
+        $counts = User::where('tenant_id', $tid)
+            ->whereNotNull('designation_id')
             ->selectRaw('designation_id, COUNT(*) as cnt')
             ->groupBy('designation_id')
             ->pluck('cnt', 'designation_id');
@@ -43,39 +53,61 @@ class EmployeeDirectoryController extends Controller
 
     public function addDepartment(Request $request)
     {
-        $data = $request->validate(['name' => 'required|string|max:120|unique:departments,name']);
-        $row = Department::create($data);
+        $tid = $this->currentTenantId($request);
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:120', Rule::unique('departments', 'name')->where('tenant_id', $tid)],
+        ]);
+        $row = Department::create([...$data, 'tenant_id' => $tid]);
         $row->setAttribute('members_count', 0);
         return response()->json($row, 201);
     }
 
     public function addDesignation(Request $request)
     {
-        $data = $request->validate(['name' => 'required|string|max:120|unique:designations,name']);
-        $row = Designation::create($data);
+        $tid = $this->currentTenantId($request);
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:120', Rule::unique('designations', 'name')->where('tenant_id', $tid)],
+        ]);
+        $row = Designation::create([...$data, 'tenant_id' => $tid]);
         $row->setAttribute('members_count', 0);
         return response()->json($row, 201);
     }
 
     public function updateDepartment(Request $request, Department $department)
     {
-        $data = $request->validate(['name' => 'required|string|max:120|unique:departments,name,'.$department->id]);
+        $tid = $this->currentTenantId($request);
+        if ((int) $department->tenant_id !== $tid) {
+            return response()->json(['message' => 'Department belongs to another company.'], 403);
+        }
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:120', Rule::unique('departments', 'name')->where('tenant_id', $tid)->ignore($department->id)],
+        ]);
         $department->update($data);
-        $department->setAttribute('members_count', User::where('department_id', $department->id)->count());
+        $department->setAttribute('members_count', User::where('tenant_id', $tid)->where('department_id', $department->id)->count());
         return response()->json($department);
     }
 
     public function updateDesignation(Request $request, Designation $designation)
     {
-        $data = $request->validate(['name' => 'required|string|max:120|unique:designations,name,'.$designation->id]);
+        $tid = $this->currentTenantId($request);
+        if ((int) $designation->tenant_id !== $tid) {
+            return response()->json(['message' => 'Designation belongs to another company.'], 403);
+        }
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:120', Rule::unique('designations', 'name')->where('tenant_id', $tid)->ignore($designation->id)],
+        ]);
         $designation->update($data);
-        $designation->setAttribute('members_count', User::where('designation_id', $designation->id)->count());
+        $designation->setAttribute('members_count', User::where('tenant_id', $tid)->where('designation_id', $designation->id)->count());
         return response()->json($designation);
     }
 
-    public function deleteDepartment(Department $department)
+    public function deleteDepartment(Request $request, Department $department)
     {
-        $count = User::where('department_id', $department->id)->count();
+        $tid = $this->currentTenantId($request);
+        if ((int) $department->tenant_id !== $tid) {
+            return response()->json(['message' => 'Department belongs to another company.'], 403);
+        }
+        $count = User::where('tenant_id', $tid)->where('department_id', $department->id)->count();
         if ($count > 0) {
             return response()->json([
                 'message' => "Cannot delete \"{$department->name}\" — it is assigned to {$count} member".($count === 1 ? '' : 's').'. Reassign them first.',
@@ -85,9 +117,13 @@ class EmployeeDirectoryController extends Controller
         return response()->json(['message' => 'Department deleted']);
     }
 
-    public function deleteDesignation(Designation $designation)
+    public function deleteDesignation(Request $request, Designation $designation)
     {
-        $count = User::where('designation_id', $designation->id)->count();
+        $tid = $this->currentTenantId($request);
+        if ((int) $designation->tenant_id !== $tid) {
+            return response()->json(['message' => 'Designation belongs to another company.'], 403);
+        }
+        $count = User::where('tenant_id', $tid)->where('designation_id', $designation->id)->count();
         if ($count > 0) {
             return response()->json([
                 'message' => "Cannot delete \"{$designation->name}\" — it is assigned to {$count} member".($count === 1 ? '' : 's').'. Reassign them first.',

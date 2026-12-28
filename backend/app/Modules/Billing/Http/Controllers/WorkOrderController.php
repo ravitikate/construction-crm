@@ -420,7 +420,10 @@ class WorkOrderController extends Controller
             throw ValidationException::withMessages(['status' => 'A closed work order cannot be reopened or changed.']);
         }
 
-        $data = $request->validate(['status' => 'required|in:draft,validated']);
+        $data = $request->validate([
+            'status' => 'required|in:draft,validated,rejected',
+            'remarks' => 'nullable|string|max:500',
+        ]);
         if ($workOrder->status === 'validated' && $data['status'] !== 'validated') {
             throw ValidationException::withMessages([
                 'status' => 'A validated work order must be closed to record its used amount and release the remaining budget.',
@@ -452,8 +455,17 @@ class WorkOrderController extends Controller
         }
 
         $workOrder->update(['status' => $data['status']]);
-        ActivityLogger::log('work_order.' . ($data['status'] === 'validated' ? 'validated' : 'unvalidated'),
-            "Work order {$workOrder->order_number} " . ($data['status'] === 'validated' ? 'validated' : 'moved to draft'), $workOrder);
+        $logAction = match ($data['status']) {
+            'validated' => 'validated',
+            'rejected' => 'rejected',
+            default => 'unvalidated',
+        };
+        $logText = match ($data['status']) {
+            'validated' => 'validated',
+            'rejected' => 'rejected'.(! empty($data['remarks']) ? " ({$data['remarks']})" : ''),
+            default => 'moved to draft',
+        };
+        ActivityLogger::log('work_order.' . $logAction, "Work order {$workOrder->order_number} {$logText}", $workOrder);
         return response()->json($workOrder);
     }
 

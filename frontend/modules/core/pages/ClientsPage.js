@@ -1,9 +1,10 @@
 'use client';
 import SearchableSelect from '@/components/SearchableSelect';
 
-import { useEffect, useState, useCallback } from 'react';
+import { Fragment, useEffect, useState, useCallback } from 'react';
 import AppShell from '@/components/AppShell';
 import PaginationControls from '@/components/PaginationControls';
+import { RowToggle, useExpandableRows } from '@/components/DataTableControls';
 import Modal from '@/components/Modal';
 import { apiGet, apiPost, apiPut, apiDelete } from '@/lib/api';
 import { useAuth, hasPerm } from '@/lib/auth';
@@ -30,6 +31,7 @@ export default function ClientsPage() {
   const [modal, setModal] = useState(null);
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState('');
+  const expand = useExpandableRows();
 
   const load = useCallback(async () => {
     try {
@@ -93,7 +95,7 @@ export default function ClientsPage() {
 
       <div className="tabs">
         {TABS.filter((t) => hasPerm(user, t.perm[0], t.perm[1])).map((t) => (
-          <button key={t.key} className={tab === t.key ? 'on' : ''} onClick={() => { setTab(t.key); setPage(1); }}>
+          <button key={t.key} className={tab === t.key ? 'on' : ''} onClick={() => { setTab(t.key); setPage(1); expand.collapseAll(); }}>
             {t.label} <span className="muted">({t.key === 'clients' ? clients.length : companies.length} shown)</span>
           </button>
         ))}
@@ -102,39 +104,119 @@ export default function ClientsPage() {
       <div className="card">
         <div className="table-wrap">
           {tab === 'clients' && (
-            <table className="tbl">
-              <thead><tr><th>Name</th><th>Location</th><th>Username</th><th>Email</th><th>Phone</th><th>GSTIN</th><th>Billing Companies</th><th style={{ width: 130 }}></th></tr></thead>
+            <table className="tbl responsive-tbl">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th className="col-extra">Location</th>
+                  <th className="col-extra">Username</th>
+                  <th className="col-extra">Email</th>
+                  <th className="col-extra">Phone</th>
+                  <th className="col-extra">GSTIN</th>
+                  <th className="col-extra">Billing Companies</th>
+                  <th style={{ width: 96, textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
               <tbody>
-                {rows.map((r) => (
-                  <tr key={r.id}>
-                    <td className="strong">{r.name}</td>
-                    <td>{options.location.find((o) => String(o.id) === String(r.location_id))?.label || '—'}</td>
-                    <td className="mono">{r.login_user?.username || '—'}</td>
-                    <td>{r.email || '—'}</td><td>{r.phone || '—'}</td><td className="mono">{r.gstin || '—'}</td>
-                    <td>{r.billing_companies_count ?? 0}</td>
-                    <td><div className="flex" style={{ gap: 5 }}>
-                      {can('edit') && <button className="btn xs icon-action" aria-label="Edit client" title="Edit client" onClick={() => setModal({ kind: 'clients', ...r, location_id: r.location_id || '', username: r.login_user?.username || '', password: '', hasLogin: !!r.login_user })}><IcEdit /></button>}
-                      {can('delete') && <button className="btn xs danger icon-action" aria-label="Delete client" title="Delete client" onClick={() => del(r)}><IcTrash /></button>}
-                    </div></td>
-                  </tr>
-                ))}
+                {rows.map((r) => {
+                  const locLabel = options.location.find((o) => String(o.id) === String(r.location_id))?.label || '—';
+                  const open = expand.isOpen(r.id);
+                  return (
+                    <Fragment key={r.id}>
+                      <tr className={open ? 'row-expanded' : undefined}>
+                        <td className="strong">
+                          <div className="row-lead">
+                            <RowToggle open={open} onClick={() => expand.toggle(r.id)} label={r.name} />
+                            <span>{r.name}</span>
+                          </div>
+                        </td>
+                        <td className="col-extra">{locLabel}</td>
+                        <td className="col-extra mono">{r.login_user?.username || '—'}</td>
+                        <td className="col-extra">{r.email || '—'}</td>
+                        <td className="col-extra">{r.phone || '—'}</td>
+                        <td className="col-extra mono">{r.gstin || '—'}</td>
+                        <td className="col-extra">{r.billing_companies_count ?? 0}</td>
+                        <td style={{ textAlign: 'right' }}>
+                          <div className="flex" style={{ gap: 5, justifyContent: 'flex-end' }}>
+                            {can('edit') && <button className="btn xs icon-action" aria-label="Edit client" title="Edit client" onClick={() => setModal({ kind: 'clients', ...r, location_id: r.location_id || '', username: r.login_user?.username || '', password: '', hasLogin: !!r.login_user })}><IcEdit /></button>}
+                            {can('delete') && <button className="btn xs danger icon-action" aria-label="Delete client" title="Delete client" onClick={() => del(r)}><IcTrash /></button>}
+                          </div>
+                        </td>
+                      </tr>
+                      {open && (
+                        <tr className="row-detail">
+                          <td colSpan={8}>
+                            <div className="row-detail-grid">
+                              <div className="row-detail-item"><span>Location</span><b>{locLabel}</b></div>
+                              <div className="row-detail-item"><span>Username</span><b className="mono">{r.login_user?.username || '—'}</b></div>
+                              <div className="row-detail-item"><span>Email</span><b>{r.email || '—'}</b></div>
+                              <div className="row-detail-item"><span>Phone</span><b>{r.phone || '—'}</b></div>
+                              <div className="row-detail-item"><span>GSTIN</span><b className="mono">{r.gstin || '—'}</b></div>
+                              <div className="row-detail-item"><span>Billing Companies</span><b>{r.billing_companies_count ?? 0}</b></div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
                 {rows.length === 0 && <tr><td colSpan={8}><div className="empty">No clients yet</div></td></tr>}
               </tbody>
             </table>
           )}
           {tab === 'billing-companies' && (
-            <table className="tbl">
-              <thead><tr><th>Name</th><th>Client</th><th>Username</th><th>Email</th><th>Phone</th><th>GSTIN</th><th style={{ width: 130 }}></th></tr></thead>
+            <table className="tbl responsive-tbl">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th className="col-extra">Client</th>
+                  <th className="col-extra">Username</th>
+                  <th className="col-extra">Email</th>
+                  <th className="col-extra">Phone</th>
+                  <th className="col-extra">GSTIN</th>
+                  <th style={{ width: 96, textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
               <tbody>
-                {rows.map((r) => (
-                  <tr key={r.id}>
-                    <td className="strong">{r.name}</td><td>{r.client?.name || '—'}</td><td className="mono">{r.login_user?.username || '—'}</td><td>{r.email || '—'}</td><td>{r.phone || '—'}</td><td className="mono">{r.gstin || '—'}</td>
-                    <td><div className="flex" style={{ gap: 5 }}>
-                      {can('edit') && <button className="btn xs icon-action" aria-label="Edit billing company" title="Edit billing company" onClick={() => setModal({ kind: 'billing-companies', ...r, client_id: r.client_id || '', username: r.login_user?.username || '', password: '', hasLogin: !!r.login_user })}><IcEdit /></button>}
-                      {can('delete') && <button className="btn xs danger icon-action" aria-label="Delete billing company" title="Delete billing company" onClick={() => del(r)}><IcTrash /></button>}
-                    </div></td>
-                  </tr>
-                ))}
+                {rows.map((r) => {
+                  const open = expand.isOpen(r.id);
+                  return (
+                    <Fragment key={r.id}>
+                      <tr className={open ? 'row-expanded' : undefined}>
+                        <td className="strong">
+                          <div className="row-lead">
+                            <RowToggle open={open} onClick={() => expand.toggle(r.id)} label={r.name} />
+                            <span>{r.name}</span>
+                          </div>
+                        </td>
+                        <td className="col-extra">{r.client?.name || '—'}</td>
+                        <td className="col-extra mono">{r.login_user?.username || '—'}</td>
+                        <td className="col-extra">{r.email || '—'}</td>
+                        <td className="col-extra">{r.phone || '—'}</td>
+                        <td className="col-extra mono">{r.gstin || '—'}</td>
+                        <td style={{ textAlign: 'right' }}>
+                          <div className="flex" style={{ gap: 5, justifyContent: 'flex-end' }}>
+                            {can('edit') && <button className="btn xs icon-action" aria-label="Edit billing company" title="Edit billing company" onClick={() => setModal({ kind: 'billing-companies', ...r, client_id: r.client_id || '', username: r.login_user?.username || '', password: '', hasLogin: !!r.login_user })}><IcEdit /></button>}
+                            {can('delete') && <button className="btn xs danger icon-action" aria-label="Delete billing company" title="Delete billing company" onClick={() => del(r)}><IcTrash /></button>}
+                          </div>
+                        </td>
+                      </tr>
+                      {open && (
+                        <tr className="row-detail">
+                          <td colSpan={7}>
+                            <div className="row-detail-grid">
+                              <div className="row-detail-item"><span>Client</span><b>{r.client?.name || '—'}</b></div>
+                              <div className="row-detail-item"><span>Username</span><b className="mono">{r.login_user?.username || '—'}</b></div>
+                              <div className="row-detail-item"><span>Email</span><b>{r.email || '—'}</b></div>
+                              <div className="row-detail-item"><span>Phone</span><b>{r.phone || '—'}</b></div>
+                              <div className="row-detail-item"><span>GSTIN</span><b className="mono">{r.gstin || '—'}</b></div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
                 {rows.length === 0 && <tr><td colSpan={7}><div className="empty">No billing companies yet</div></td></tr>}
               </tbody>
             </table>

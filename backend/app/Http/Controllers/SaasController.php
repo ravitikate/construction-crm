@@ -181,10 +181,15 @@ class SaasController extends Controller
             'renewal_date' => 'nullable|date',
             'modules_override' => 'nullable|array',
             'notes' => 'nullable|string|max:1000',
+            'logo' => 'nullable|image|mimes:png,jpg,jpeg,webp,svg|max:2048',
         ]);
 
         $ownerPassword = $data['owner_password'] ?? null;
         unset($data['owner_password']);
+        if ($request->hasFile('logo')) {
+            $data['logo_path'] = $request->file('logo')->store('company-logos', 'public');
+        }
+        unset($data['logo']);
 
         $slug = Str::slug($data['company_name']);
         $base = $slug ?: 'company';
@@ -203,7 +208,8 @@ class SaasController extends Controller
         ]);
 
         if (! empty($data['owner_email']) && ! empty($ownerPassword)) {
-            $companyAdminRoleId = Role::where('slug', 'company-admin')->value('id');
+            $companyAdminRole = Role::seedForTenant($tenant->id);
+            $companyAdminRoleId = $companyAdminRole?->id;
             $existingUser = User::where('email', $data['owner_email'])->first();
             if ($existingUser) {
                 $existingUser->update([
@@ -248,10 +254,15 @@ class SaasController extends Controller
             'renewal_date' => 'nullable|date',
             'modules_override' => 'nullable|array',
             'notes' => 'nullable|string|max:1000',
+            'logo' => 'nullable|image|mimes:png,jpg,jpeg,webp,svg|max:2048',
         ]);
 
         $ownerPassword = $data['owner_password'] ?? null;
         unset($data['owner_password']);
+        if ($request->hasFile('logo')) {
+            $data['logo_path'] = $request->file('logo')->store('company-logos', 'public');
+        }
+        unset($data['logo']);
 
         $tenant->update($data);
 
@@ -268,7 +279,8 @@ class SaasController extends Controller
                 }
                 $existingUser->update($updates);
             } elseif (! empty($ownerPassword)) {
-                $companyAdminRoleId = Role::where('slug', 'company-admin')->value('id');
+                $companyAdminRole = Role::seedForTenant($tenant->id);
+            $companyAdminRoleId = $companyAdminRole?->id;
                 User::create([
                     'tenant_id' => $tenant->id,
                     'name' => $data['owner_name'] ?: $data['company_name'].' Admin',
@@ -674,15 +686,33 @@ class SaasController extends Controller
             }
         }
 
-        $wbsCodes = class_exists(\App\Modules\Settings\Models\WbsCode::class)
-            ? \App\Modules\Settings\Models\WbsCode::orderBy('code')->limit(200)->get(['id', 'code', 'budget_head', 'description', 'is_active'])
-            : collect();
+        $wbsCodes = collect();
+        if (class_exists(\App\Modules\Settings\Models\WbsCode::class)) {
+            $subprojectIds = \App\Models\Subproject::withoutGlobalScopes()
+                ->where('tenant_id', $tid)
+                ->pluck('id');
+            $headNames = \Illuminate\Support\Facades\Schema::hasTable('budget_heads')
+                ? \Illuminate\Support\Facades\DB::table('budget_heads')->pluck('name', 'id')
+                : collect();
+            $wbsCodes = \App\Modules\Settings\Models\WbsCode::whereIn('subproject_id', $subprojectIds)
+                ->orderBy('code')
+                ->limit(200)
+                ->get(['id', 'subproject_id', 'code', 'budget_head_id', 'description', 'tds_percent'])
+                ->map(fn ($w) => [
+                    'id' => $w->id,
+                    'code' => $w->code,
+                    'budget_head' => $headNames[$w->budget_head_id] ?? '—',
+                    'description' => $w->description,
+                    'tds_percent' => $w->tds_percent,
+                    'is_active' => true,
+                ]);
+        }
 
-        $bids = class_exists(\App\Modules\Bidding\Models\Bid::class)
+        $bids = (class_exists(\App\Modules\Bidding\Models\Bid::class) && \Illuminate\Support\Facades\Schema::hasTable((new \App\Modules\Bidding\Models\Bid())->getTable()))
             ? \App\Modules\Bidding\Models\Bid::latest('id')->limit(100)->get()
             : collect();
 
-        $planTasks = class_exists(\App\Modules\Planning\Models\PlanTask::class)
+        $planTasks = (class_exists(\App\Modules\Planning\Models\PlanTask::class) && \Illuminate\Support\Facades\Schema::hasTable((new \App\Modules\Planning\Models\PlanTask())->getTable()))
             ? \App\Modules\Planning\Models\PlanTask::latest('id')->limit(100)->get()
             : collect();
 

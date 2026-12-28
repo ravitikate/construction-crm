@@ -15,6 +15,11 @@ class Project extends Model
 
     protected $casts = ['is_active' => 'boolean'];
 
+    public function tenant(): BelongsTo
+    {
+        return $this->belongsTo(SaasTenant::class, 'tenant_id');
+    }
+
     public function client(): BelongsTo
     {
         return $this->belongsTo(Client::class);

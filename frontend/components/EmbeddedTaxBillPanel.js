@@ -283,29 +283,34 @@ export default function EmbeddedTaxBillPanel({ taxBillId, onUpdated, hideActions
             </div>
           </div>
 
-          <div className="chat-thread">
+          <div className="chat-thread" style={{ maxHeight: 420, overflowY: 'auto', padding: '14px 16px', gap: 10 }}>
             {messages.length
               ? (showAll ? messages : messages.slice(0, 5)).map((item) => {
                 const mine = Number(item.sender_id) === Number(user?.id);
                 const isObs = (item.kind || 'message') === 'observation';
                 const initials = String(item.sender || '?').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+                const youInitials = String(user?.name || 'Y').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
                 if (isObs) {
                   return (
-                    <div key={item.id} className="chat-obs">
-                      <div className="chat-obs-head">
-                        <span className="pill red" style={{ fontSize: 10 }}>OBSERVATION</span>
-                        <b>{item.sender || 'Member'}</b>
-                        <span className="pill gray" style={{ fontSize: 9.5, textTransform: 'capitalize' }}>{item.sender_type}</span>
-                        <span className="chat-time">{fmtDateTime(item.created_at)}</span>
+                    <div key={item.id} className={`chat-row${mine ? ' mine' : ''}`} style={{ alignItems: 'flex-end', gap: 8 }}>
+                      {!mine && <span className="chat-avatar" style={{ background: 'color-mix(in srgb, var(--red) 18%, var(--card))', color: 'var(--red)' }}>{initials}</span>}
+                      <div className="chat-obs" style={{ width: '50%', minWidth: 260, maxWidth: '100%', margin: 0, padding: '10px 14px', borderLeft: '3px solid var(--red)', boxSizing: 'border-box' }}>
+                        <div className="chat-obs-head">
+                          <span className="pill red" style={{ fontSize: 10 }}>OBSERVATION</span>
+                          <b>{mine ? 'You' : (item.sender || 'Member')}</b>
+                          {!mine && <span className="pill gray" style={{ fontSize: 9.5, textTransform: 'capitalize' }}>{item.sender_type}</span>}
+                          <span className="chat-time">{fmtDateTime(item.created_at)}</span>
+                        </div>
+                        <div className="chat-obs-body" style={{ marginTop: 4 }}>{item.body}</div>
                       </div>
-                      <div className="chat-obs-body">{item.body}</div>
+                      {mine && <span className="chat-avatar" style={{ background: 'color-mix(in srgb, var(--red) 18%, var(--card))', color: 'var(--red)' }}>{youInitials}</span>}
                     </div>
                   );
                 }
                 return (
-                  <div key={item.id} className={`chat-row${mine ? ' mine' : ''}`}>
+                  <div key={item.id} className={`chat-row${mine ? ' mine' : ''}`} style={{ alignItems: 'flex-end', gap: 8 }}>
                     {!mine && <span className="chat-avatar">{initials}</span>}
-                    <div className={`chat-bubble${mine ? ' mine' : ''}`}>
+                    <div className={`chat-bubble${mine ? ' mine' : ''}`} style={{ width: '50%', minWidth: 260, maxWidth: '100%', boxSizing: 'border-box' }}>
                       <div className="chat-bubble-meta">
                         <b>{mine ? 'You' : (item.sender || 'Member')}</b>
                         {!mine && <span className="pill gray" style={{ fontSize: 9.5, textTransform: 'capitalize' }}>{item.sender_type}</span>}
@@ -313,6 +318,7 @@ export default function EmbeddedTaxBillPanel({ taxBillId, onUpdated, hideActions
                       </div>
                       <div className="chat-bubble-body">{item.body}</div>
                     </div>
+                    {mine && <span className="chat-avatar" style={{ background: 'color-mix(in srgb, var(--primary) 18%, var(--card))', color: 'var(--primary)' }}>{youInitials}</span>}
                   </div>
                 );
               })

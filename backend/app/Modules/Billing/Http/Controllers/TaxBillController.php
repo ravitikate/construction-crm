@@ -15,7 +15,14 @@ class TaxBillController extends Controller
     {
         $q=TaxBill::with(['abstract.workOrder.project:id,name','abstract.workOrder.subproject:id,name','abstract.workOrder.vendor:id,name','approvals.approver:id,name'])->whereHas('abstract.workOrder.project')->orderByDesc('id');
         if($request->user()->user_type==='vendor') $q->whereHas('abstract.workOrder',fn($w)=>$w->where('vendor_id',$request->user()->vendor_id));
-        if($request->filled('status')) $q->where('status',$request->query('status'));
+        if ($request->filled('status')) {
+            $statuses = array_filter(array_map('trim', explode(',', (string) $request->query('status'))));
+            if (count($statuses) > 1) {
+                $q->whereIn('status', $statuses);
+            } elseif (count($statuses) === 1) {
+                $q->where('status', $statuses[0]);
+            }
+        }
         if($request->filled('project_id')) $q->whereHas('abstract.workOrder',fn($w)=>$w->where('project_id',$request->query('project_id')));
         if($request->filled('subproject_id')) $q->whereHas('abstract.workOrder',fn($w)=>$w->where('subproject_id',$request->query('subproject_id')));
         if($request->filled('search')) {
@@ -25,10 +32,21 @@ class TaxBillController extends Controller
         }
 
         if($this->shouldPaginate($request)) {
+            $countBase = TaxBill::query()->whereHas('abstract.workOrder.project');
+            if($request->user()->user_type==='vendor') $countBase->whereHas('abstract.workOrder',fn($w)=>$w->where('vendor_id',$request->user()->vendor_id));
+            if($request->filled('project_id')) $countBase->whereHas('abstract.workOrder',fn($w)=>$w->where('project_id',$request->query('project_id')));
+            if($request->filled('subproject_id')) $countBase->whereHas('abstract.workOrder',fn($w)=>$w->where('subproject_id',$request->query('subproject_id')));
+            $statusCounts = $countBase->selectRaw('status, COUNT(*) as c')->groupBy('status')->pluck('c', 'status');
+            $counts = [
+                'pending' => (int) ($statusCounts['in_approval'] ?? 0),
+                'approved' => (int) ($statusCounts['approved'] ?? 0),
+                'rejected' => (int) ($statusCounts['returned_to_vendor'] ?? 0) + (int) ($statusCounts['rejected'] ?? 0),
+            ];
+
             $page=$this->paginateQuery($request,$q);
             $page->through(fn($bill)=>$this->present($bill));
 
-            return response()->json($page);
+            return response()->json(array_merge($page->toArray(), ['counts' => $counts]));
         }
 
         return response()->json($q->get()->map(fn($b)=>$this->present($b)));
@@ -48,13 +66,18 @@ class TaxBillController extends Controller
         $permission = $data['decision'] === 'approve' ? 'approve' : 'reject';
         $firstPending=$taxBill->approvals()->where('status','pending')->orderBy('level')->first();
         if(!$firstPending) throw ValidationException::withMessages(['status'=>'No pending approval level found.']);
-        $approval = $actor->isAdmin()
-            ? $firstPending
-            : $taxBill->approvals()->where('status','pending')->where('approver_id',$actor->id)->orderBy('level')->first();
-        $isAssignedApprover = $approval && (int)$approval->level >= (int)$firstPending->level;
-        abort_unless($isAssignedApprover || $actor->isAdmin() || $actor->hasPermission('tax_bills', $permission), 403, 'You do not have permission to perform this tax Bill action.');
-        if(!$approval || (int)$approval->level < (int)$firstPending->level) {
-            abort(403,'Only an assigned approver at the current or a higher level can act on this Bill.');
+        // Match the logged-in user's OWN assigned pending level (>= current pending level).
+        // Higher-level approvers may approve directly — lower pending levels are automatically marked "skipped".
+        // Admins are NOT substituted into a lower level they are not assigned to.
+        $approval = $taxBill->approvals()
+            ->where('status', 'pending')
+            ->where('approver_id', $actor->id)
+            ->where('level', '>=', $firstPending->level)
+            ->orderBy('level')
+            ->first();
+        if (!$approval) {
+            $owner = $firstPending->approver?->name ?: "Level {$firstPending->level} approver";
+            abort(403, "Only {$owner} (Level {$firstPending->level}) or an assigned higher-level approver can act on this Bill.");
         }
         $returnedToLevelOne=$data['decision']==='reject' && (int)$approval->level > 1;
         $returnedToVendor=$data['decision']==='reject' && (int)$approval->level === 1;
@@ -114,10 +137,12 @@ class TaxBillController extends Controller
         $documents=$invoice?->relationLoaded('documents') ? $invoice->documents : collect();
         $currentApproval=$b->status==='in_approval' ? $b->approvals->firstWhere('status','pending') : null;
         $user=auth()->user();
-        $actionApproval=$currentApproval && $user
-            ? $b->approvals->first(fn($approval)=>$approval->status==='pending' && (int)$approval->approver_id===(int)$user->id && (int)$approval->level >= (int)$currentApproval->level)
+        // Match only the logged-in user's OWN assigned pending level (>= current pending level).
+        // Shows their true level (e.g. L2 or L3) — never impersonating L1.
+        $actionApproval = $currentApproval && $user
+            ? $b->approvals->first(fn($approval) => $approval->status === 'pending' && (int)$approval->approver_id === (int)$user->id && (int)$approval->level >= (int)$currentApproval->level)
             : null;
-        $canAct = (bool) ($currentApproval && $user && ($user->isAdmin() || $actionApproval !== null));
+        $canAct = (bool) $actionApproval;
         $canApprove = $canAct;
         $canReject = $canAct;
         $isOwningVendor = $user && $user->user_type === 'vendor' && $wo && (int) $wo->vendor_id === (int) $user->vendor_id;
@@ -156,7 +181,7 @@ class TaxBillController extends Controller
             'documents'=>$documents->map(fn($document)=>['id'=>$document->id,'document_name'=>$document->document_name,'original_name'=>$document->original_name,'mime_type'=>$document->mime_type,'file_size'=>$document->file_size])->values(),
             'approvals'=>$b->approvals->map(fn($x)=>['level'=>$x->level,'approver'=>$x->approver?->name,'approver_id'=>$x->approver_id,'status'=>$x->status,'remarks'=>$x->remarks,'acted_at'=>$x->acted_at?->toDateTimeString()])->values(),
             'current_approver_id'=>$currentApproval?->approver_id,
-            'action_level'=>$user?->isAdmin() ? $currentApproval?->level : $actionApproval?->level,
+            'action_level'=>$actionApproval?->level,
             'has_debit'=>$hasDebit,
             'can_act'=>$canApprove || $canReject,'can_approve'=>$canApprove,'can_reject'=>$canReject,'can_observe'=>$canObserve,
             'can_debit'=>$canDebit,'can_debit_create'=>$canDebitCreate,'can_debit_edit'=>$canDebitEdit,'can_debit_delete'=>$canDebitDelete];
